@@ -3,6 +3,7 @@ import { Clock3, RefreshCw } from "lucide-react";
 import { fetchAutomationOverview } from "@/api/automation";
 import { ApiError } from "@/api/client";
 import { CreatorOverviewDashboard, automationAccessDenied } from "@/components/automation/CreatorOverviewDashboard";
+import { LineDeliveryHealth } from "@/components/automation/LineDeliveryHealth";
 import { EmptyState, ErrorState, LoadingState } from "@/components/shared/StateViews";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,6 +61,7 @@ export function AutomationPage() {
           </div>
         ) : data ? (
           <>
+            {userId !== undefined && <LineDeliveryHealth key={`line-health-${userId}`} userId={userId} />}
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Clock3 className="h-4 w-4" aria-hidden /> ตรวจข้อมูลล่าสุด {formatTime(data.checkedAt)} (เวลาไทย) · อัปเดตประมาณทุก 1 นาที
             </p>
