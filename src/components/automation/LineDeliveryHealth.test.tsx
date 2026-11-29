@@ -12,6 +12,15 @@ const fixture = (): LineHealth => lineHealthSchema.parse({ schemaVersion: 1, che
   deliveries: { pending: 0, unconfirmed: 0, expired: 0, reserved: 1, lastAcceptedAt: at },
   clients: ids.map(clientId => ({ clientId, recipientReady: true, pending: 0, unconfirmed: 0, lastErrorCode: null })) });
 describe("LINE delivery health banner", () => {
+  it("accepts the exact original nine and reviewed tenth scope during rollout, never replacing an existing creator", () => {
+    const old = fixture();
+    expect(lineHealthSchema.safeParse(old).success).toBe(true);
+    const next = { ...old, clients: [...old.clients, { clientId: "allmars77", recipientReady: false,
+      pending: 0, unconfirmed: 0, lastErrorCode: null }] };
+    expect(lineHealthSchema.safeParse(next).success).toBe(true);
+    expect(lineHealthSchema.safeParse({ ...next, clients: next.clients.slice(1) }).success).toBe(false);
+    expect(lineHealthSchema.safeParse({ ...next, clients: [...next.clients, next.clients[9]] }).success).toBe(false);
+  });
   it("shows exhausted quota without equating it with stopped Auto or changing any budget", () => {
     const value = fixture(); value.quota.state = "EXHAUSTED"; value.quota.used = 200;
     expect(lineDeliverySummary(value, now)).toEqual({ warning: true, title: "LINE ส่งแจ้งเตือนไม่ได้ · โควตาถึงเพดาน" });
