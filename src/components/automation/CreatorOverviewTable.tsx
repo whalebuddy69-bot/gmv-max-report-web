@@ -16,7 +16,7 @@ const groups = [
       { id: "scheduleTime", label: "Schedule time", description: "กำหนดการ (เวลาไทย)" },
       { id: "autoBudget", label: "Auto budget increase", description: "สถานะเพิ่มงบอัตโนมัติ" },
       { id: "totalBudgetMinor", label: "Total Budget", description: "งบที่ตั้งไว้", format: "money" },
-      { id: "maxBudgetMinor", label: "Max budget", description: "เพดานงบต่อวัน", format: "money" },
+      { id: "maxBudgetMinor", label: "Daily Ceiling", description: "เพดานงบรวมทุกแคมเปญของ Creator ต่อวัน", format: "money" },
       { id: "roiTarget", label: "ROI Target", description: "เป้าหมาย ROI", format: "ratio" },
     ],
   },
@@ -275,9 +275,10 @@ type CreatorOverviewTableProps = {
   expanded: ReadonlySet<string>;
   onToggleExpand: (clientId: string) => void;
   renderExpanded: (row: CreatorOverviewRow, layout: CreatorOverviewExpansionLayout) => ReactNode;
+  renderAccountAction?: (row: CreatorOverviewRow) => ReactNode;
 };
 
-export function CreatorOverviewTableView({ rows, hidden, sort, expanded, onToggleExpand, renderExpanded, onSort }: CreatorOverviewTableProps & {
+export function CreatorOverviewTableView({ rows, hidden, sort, expanded, onToggleExpand, renderExpanded, renderAccountAction, onSort }: CreatorOverviewTableProps & {
   hidden: ReadonlySet<OptionalColumnId>;
   sort: CreatorOverviewTableSort;
   onSort: (key: SortKey) => void;
@@ -291,9 +292,13 @@ export function CreatorOverviewTableView({ rows, hidden, sort, expanded, onToggl
   const header = (sortKey: SortKey, label: string, description?: string): ReactNode => <SortButton label={label} description={description} sortKey={sortKey} sort={sort} onSort={onSort} />;
   const hasGroups = visibleColumns.length > 0;
   const hasExpanded = rows.some(({ clientId }) => expanded.has(clientId));
+  const accountActions = new Map(rows.map(row => [row.clientId, renderAccountAction?.(row) ?? null]));
+  const hasAccountActions = [...accountActions.values()].some(action => action !== null && action !== false);
   return <div role="region" aria-label="ตาราง Creator และผลโฆษณา" tabIndex={0}
     className={cn("scrollbar-thin relative w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border [container-type:inline-size] [--overview-status-width:3.625rem] [--overview-metric-width:6.125rem] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:[--overview-status-width:4.25rem] sm:[--overview-metric-width:7rem]",
-      hasExpanded ? "[--overview-account-width:10.625rem] sm:[--overview-account-width:12rem] lg:[--overview-account-width:15.5rem]" : "[--overview-account-width:7.125rem] sm:[--overview-account-width:8.75rem]")}>
+      hasExpanded ? "[--overview-account-width:10.625rem] sm:[--overview-account-width:12rem] lg:[--overview-account-width:15.5rem]"
+        : hasAccountActions ? "[--overview-account-width:10.625rem] sm:[--overview-account-width:12rem]"
+          : "[--overview-account-width:7.125rem] sm:[--overview-account-width:8.75rem]")}>
     <table className="table-fixed border-separate border-spacing-0 text-left text-[11px] leading-snug sm:text-xs"
       style={{ width: `max(100%, calc(var(--overview-account-width) + var(--overview-status-width) + ${visibleColumns.length} * var(--overview-metric-width)))` }}>
       <caption className="sr-only">ภาพรวมการตั้งค่าและผลโฆษณาแยกตาม Creator</caption>
@@ -326,7 +331,10 @@ export function CreatorOverviewTableView({ rows, hidden, sort, expanded, onToggl
           return <Fragment key={row.clientId}>
             <tr className="group" data-overview-row="account">
               <th scope="row" className={cn(frozenAccount, accountCell, "group-last:border-b-0")}>
-                <Identity row={row} expanded={isExpanded} panelId={panelId} onToggleExpand={onToggleExpand} />
+                <div className={cn("min-w-0", accountActions.get(row.clientId) && "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1")}>
+                  <Identity row={row} expanded={isExpanded} panelId={panelId} onToggleExpand={onToggleExpand} />
+                  {accountActions.get(row.clientId)}
+                </div>
               </th>
               <td className={cn(frozenStatus, statusCell, "group-last:border-b-0")} data-column="status">
                 <Cell column={statusColumn} row={row} />
@@ -345,7 +353,7 @@ export function CreatorOverviewTableView({ rows, hidden, sort, expanded, onToggl
   </div>;
 }
 
-export function CreatorOverviewTable({ rows, expanded, onToggleExpand, renderExpanded }: CreatorOverviewTableProps) {
+export function CreatorOverviewTable({ rows, expanded, onToggleExpand, renderExpanded, renderAccountAction }: CreatorOverviewTableProps) {
   const [{ hidden, sort }, setPreferences] = useState<{ hidden: ReadonlySet<OptionalColumnId>; sort: CreatorOverviewTableSort }>(() => ({ hidden: new Set(), sort: initialSort }));
   const sorted = useMemo(() => sortCreatorOverviewRows(rows, sort), [rows, sort]);
   const changeVisibility = (columns: readonly OptionalColumn[], visible: boolean) => setPreferences((previous) => {
@@ -359,7 +367,7 @@ export function CreatorOverviewTable({ rows, expanded, onToggleExpand, renderExp
   const onSort = (key: SortKey) => setPreferences((previous) => ({ ...previous, sort: { key, direction: previous.sort.key === key && previous.sort.direction === "ascending" ? "descending" : "ascending" } }));
   return <div className="min-w-0 space-y-2.5">
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <p className="flex min-h-8 items-center gap-1.5 text-xs text-muted-foreground"><ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> กดชื่อบัญชีเพื่อดูแคมเปญ · เลื่อนซ้าย–ขวาเพื่อดูทุกคอลัมน์</p>
+      <p className="flex min-h-8 items-center gap-1.5 text-xs text-muted-foreground"><ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> กดชื่อบัญชีเพื่อดูแคมเปญ{renderAccountAction && " · Auto / เพดาน อยู่ข้างชื่อบัญชีที่จัดการ"} · เลื่อนซ้าย–ขวาเพื่อดูทุกคอลัมน์</p>
       <details className="group/columns grow sm:grow-0">
         <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
           <Columns3 aria-hidden="true" className="h-4 w-4" /> คอลัมน์
@@ -382,6 +390,6 @@ export function CreatorOverviewTable({ rows, expanded, onToggleExpand, renderExp
         </div>
       </details>
     </div>
-    <CreatorOverviewTableView rows={sorted} hidden={hidden} sort={sort} expanded={expanded} onToggleExpand={onToggleExpand} renderExpanded={renderExpanded} onSort={onSort} />
+    <CreatorOverviewTableView rows={sorted} hidden={hidden} sort={sort} expanded={expanded} onToggleExpand={onToggleExpand} renderExpanded={renderExpanded} renderAccountAction={renderAccountAction} onSort={onSort} />
   </div>;
 }

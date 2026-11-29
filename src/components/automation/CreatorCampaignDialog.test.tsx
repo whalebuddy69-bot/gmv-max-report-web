@@ -100,7 +100,12 @@ describe("Creator campaign picker", () => {
     expect(html).toContain("ติดตามเท่านั้น");
     expect(html).toContain("Active today");
     expect(html).toContain("Stopped today");
-    expect(html).not.toMatch(/role="switch"|แก้ไข Active today|แบบร่างแคมเปญ|Daily Ceiling|จัดการ Auto Budget ของบัญชี/);
+    // The shared table may label its read-only column Daily Ceiling; that is
+    // not an account editor or permission to operate a monitoring-only row.
+    expect(html).not.toMatch(/role="switch"|แก้ไข Active today|แบบร่างแคมเปญ|จัดการ Auto Budget ของบัญชี/);
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("data-creator-automation-settings=");
     queryClient.clear();
   });
 

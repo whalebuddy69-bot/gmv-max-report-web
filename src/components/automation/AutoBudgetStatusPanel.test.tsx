@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PILOT_BUDGET_CLIENT_ID } from "@/api/automation";
 import { armBudgetAuto, armBudgetAutoContinuous, armPpanBudgetAutoContinuous, ASHOP_CAP_CLIENT_ID, BOOMKAN_CAP_CLIENT_ID, BUBPA_CAP_CLIENT_ID, budgetAutoStatusSchema, fetchBudgetAutoOverviewStatus, fetchBudgetAutoStatus, KOOLKOOL_CAP_CLIENT_ID, LIVE_WAITING_FOR_SPEND, MYUSHOP_CAP_CLIENT_ID, NNSHOP_CAP_CLIENT_ID, SRIHIW_CAP_CLIENT_ID, stopBudgetAuto, stopBudgetAutoContinuous, stopPpanBudgetAutoContinuous, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE, type BudgetAutoStatus, type BudgetCapClientId } from "@/api/automationBudget";
 import { ApiError, http } from "@/api/client";
-import { LUCKYANDRICH59_CAP_CLIENT_ID } from "@/api/automationBudget";
-import { AutoBudgetControls, AutoBudgetStatusBody, AutoBudgetStatusPanel, autoFormSwitchState, buildAutoArmDraft, getAutoArmPreview, matchesAutoArmDraft } from "./AutoBudgetStatusPanel";
+import { ALLMARS77_CAP_CLIENT_ID, LUCKYANDRICH59_CAP_CLIENT_ID } from "@/api/automationBudget";
+import { AutoBudgetControls, AutoBudgetStatusBody, AutoBudgetStatusPanel, autoFormSwitchState, buildAutoArmDraft, getAutoArmPreview, matchesAutoArmDraft, resolveAutoPanelCampaign } from "./AutoBudgetStatusPanel";
 
 const observedAt = "2026-03-06T01:00:00.000Z";
 const now = Date.parse(observedAt) + 2_000;
@@ -39,6 +39,57 @@ const spendTrend = {
 } satisfies BudgetAutoStatus;
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("account settings Auto evidence",()=>{
+  const clientId=ALLMARS77_CAP_CLIENT_ID;
+  const ready={...continuous,clientId,evidenceMode:VERIFIED_ROOM_SPEND_TREND,overviewState:"off",
+    preview:{...continuous.preview,autoDetectLive:true,keepAutoAcrossRooms:true}} satisfies BudgetAutoStatus;
+  it("resolves only opt-in missing campaign IDs from fresh numeric exact-client detailed evidence",()=>{
+    expect(resolveAutoPanelCampaign(ready,clientId,null,now)).toBeNull();
+    expect(resolveAutoPanelCampaign(ready,clientId,null,now,true)).toBe(sampleNumericCampaign);
+    expect(resolveAutoPanelCampaign(ready,clientId,"another-parent-campaign",now,true)).toBe("another-parent-campaign");
+    const invalid:(BudgetAutoStatus|null)[]=[null,{...ready,clientId:LUCKYANDRICH59_CAP_CLIENT_ID},{...ready,preview:null},
+      {...ready,preview:{...ready.preview,campaignId:"not-numeric"}},
+      {...ready,preview:{...ready.preview,observedAt:"2026-03-05T01:00:00.000Z"}}];
+    for(const data of invalid){
+      expect(resolveAutoPanelCampaign(data,clientId,null,now,true)).toBeNull();
+    }
+    expect(resolveAutoPanelCampaign(ready,clientId,null,now+46_000,true)).toBeNull();
+    expect(resolveAutoPanelCampaign(ready,clientId,null,now-8_000,true)).toBeNull();
+  });
+  it("shows a persistent Auto review from a fresh detailed read with no campaign Edit, and never arms on mount",()=>{
+    vi.spyOn(Date,"now").mockReturnValue(now);const post=vi.spyOn(http,"post"),queries=new QueryClient();
+    queries.setQueryData(["automation","budget-auto-status",7,clientId,null],ready);
+    const render=(resolveCampaignFromStatus=false)=>renderToStaticMarkup(<QueryClientProvider client={queries}>
+      <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={null} resolveCampaignFromStatus={resolveCampaignFromStatus}/>
+    </QueryClientProvider>);
+    expect(render()).not.toContain("ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง");
+    const html=render(true);expect(html).toContain("Auto Budget Increase");
+    expect(html).toContain("ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง");
+    expect(html).not.toContain("ยืนยันเปิด Auto ค้าง · ใช้เงินจริง");expect(post).not.toHaveBeenCalled();queries.clear();
+  });
+  it("does not fall back to a nonpersistent arm, but preserves an authorized Stop without preview",()=>{
+    vi.spyOn(Date,"now").mockReturnValue(now);
+    const refresh=async()=>null;
+    const unpinned={...ready,preview:{...ready.preview,keepAutoAcrossRooms:undefined}};
+    expect(renderToStaticMarkup(<AutoBudgetControls data={unpinned} clientId={clientId} campaignId={sampleNumericCampaign}
+      dataUpdatedAt={now} refresh={refresh} requirePersistentAuto/>)).toBe("");
+    const active={...ready,canArm:false,canStop:true,preview:null,overviewState:"on",
+      continuousSession:{sessionId,status:"ARMED",startedAt:observedAt}} satisfies BudgetAutoStatus;
+    expect(renderToStaticMarkup(<AutoBudgetControls data={active} clientId={clientId} campaignId={null}
+      dataUpdatedAt={now} refresh={refresh} requirePersistentAuto/>)).toContain("หยุด Auto ต่อเนื่อง");
+  });
+  it.each([401,403,404,503])("retains an unavailable section and retry for settings GET failure %s",code=>{
+    const queries=new QueryClient({defaultOptions:{queries:{retryOnMount:false}}}),key=["automation","budget-auto-status",7,clientId,null];
+    const query=queries.getQueryCache().build(queries,{queryKey:key});
+    query.setState({status:"error",error:new ApiError("unavailable",{code:"HTTP_ERROR",status:code}),fetchStatus:"idle"});
+    const html=renderToStaticMarkup(<QueryClientProvider client={queries}>
+      <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={null} resolveCampaignFromStatus/>
+    </QueryClientProvider>);
+    expect(html).toContain("Auto Budget Increase");expect(html).toContain("ยังอ่านสถานะ Auto ไม่ได้");
+    expect(html).toContain("ตรวจสถานะ Auto ล่าสุด");expect(html).not.toContain("ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง");queries.clear();
+  });
+});
 
 describe("read-only Auto budget panel", () => {
   it("labels the calculated proposal and blockers without any button or live claim", () => {

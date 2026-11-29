@@ -129,6 +129,26 @@ describe("Automation frontend", () => {
     expect(html).not.toContain('aria-current="step"');
   });
 
+  it("shows the same direct settings entry for all ten managed creators without opening a campaign", () => {
+    const ids = [PILOT_BUDGET_CLIENT_ID, "srihiw", "nnshop5719", "ashopbytheta", "myushop4", "bubpa_shop189", "koolkool888", "boomkan", "luckyandrich59", "allmars77"];
+    const managed = ids.map((clientId, index) => ({ ...client, clientId, tiktokUsername: clientId,
+      advertiserId: `76778832325447680${index}`, tiktokAccountId: `71950672102835159${index}` }));
+    const monitored = { ...client, clientId: "monitor_only", monitoringOnly: true, tiktokUsername: "only_monitor" };
+    const knownButMonitor = { ...client, clientId: "srihiw", monitoringOnly: true, tiktokUsername: "monitor_srihiw" };
+    const query = new QueryClient();
+    const render = (clients: AutomationClient[]) => renderToStaticMarkup(<QueryClientProvider client={query}>
+      <CreatorOverviewDashboard data={overview(clients)} userId={17} now={now} onSync={async () => null} onRefreshCampaign={() => {}} />
+    </QueryClientProvider>);
+    const html = render([...managed, monitored, pending]);
+    for (const id of ids) expect(html).toContain(`data-creator-automation-settings="${id}"`);
+    expect(html.match(/data-creator-automation-settings=/g)).toHaveLength(10);
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain('role="switch"');
+    expect(html).toContain("Daily Ceiling");
+    expect(render([knownButMonitor])).not.toContain("data-creator-automation-settings=");
+    query.clear();
+  });
+
   it("orders provider labels, converts satang, and preserves real zero vs unknown gaps", () => {
     expect(toHourlyChart(series, "spendMinor")).toEqual([
       { minute: 480, value: 12.5 },

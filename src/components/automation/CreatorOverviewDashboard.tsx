@@ -7,6 +7,7 @@ import { fetchAdditionalBudgetCapStatus, fetchBudgetAutoOverviewStatus, fetchBud
 import { ApiError } from "@/api/client";
 import { CreatorHistoricalPerformance } from "@/components/automation/CreatorHistoricalPerformance";
 import { CreatorAccountCampaigns } from "@/components/automation/CreatorCampaignDialog";
+import { CreatorAutomationSettingsButton } from "@/components/automation/CreatorAutomationSettings";
 import { CreatorOverviewTable } from "@/components/automation/CreatorOverviewTable";
 import { LiveCampaignDiscovery } from "@/components/automation/LiveCampaignDiscovery";
 import { EmptyState } from "@/components/shared/StateViews";
@@ -145,7 +146,12 @@ function OverviewPane({ clients, userId, now, onSync, onRefreshCampaign }: {
 
   return <>
     <CreatorOverviewSummary rows={rows} />
-    <CreatorOverviewTable rows={rows} expanded={expanded} onToggleExpand={toggleExpanded} renderExpanded={(row, layout) => {
+    <CreatorOverviewTable rows={rows} expanded={expanded} onToggleExpand={toggleExpanded} renderAccountAction={row => {
+      const client = byId.get(row.clientId);
+      return client && !isMonitoringOnlyCreator(client) && isBudgetCapClientId(client.clientId)
+        ? <CreatorAutomationSettingsButton key={JSON.stringify([userId, client.clientId, client.advertiserId, client.tiktokAccountId])}
+          client={client} userId={userId} onChanged={onRefreshCampaign} /> : null;
+    }} renderExpanded={(row, layout) => {
       const client = byId.get(row.clientId);
       return client ? <CreatorAccountCampaigns key={JSON.stringify([userId, client.clientId, client.advertiserId, client.tiktokAccountId])}
         layout={layout} client={client} userId={userId} now={now} onSync={onSync} onRefreshCampaign={onRefreshCampaign} /> : null;
@@ -188,7 +194,7 @@ export function CreatorOverviewDashboard({ data, userId, now, onSync, onRefreshC
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold">บัญชี Creator ที่ตั้งค่าจัดการ</h2>
-          <p className="text-xs text-muted-foreground">เลือกได้หลายบัญชี · กดขยายเพื่อดูแคมเปญและคำสั่งที่บัญชีรองรับ</p>
+          <p className="text-xs text-muted-foreground">เลือกได้หลายบัญชี · กด Auto / เพดาน ข้างชื่อบัญชีเพื่อตั้งค่า · กดชื่อเพื่อดูแคมเปญ</p>
         </div>
         <CreatorFilter clients={data.clients} selection={selection} setSelection={setSelection} />
       </div>

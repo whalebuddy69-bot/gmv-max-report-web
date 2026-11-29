@@ -187,6 +187,14 @@ function currentPreview(data: BudgetAutoStatus, campaignId: string | null, now: 
     && bangkokDay(readAt) === bangkokDay(now) ? data.preview : null;
 }
 
+/** Account settings may resolve only a missing campaign from fresh, scoped detailed evidence. */
+export function resolveAutoPanelCampaign(data: BudgetAutoStatus | null, clientId: BudgetCapClientId,
+  campaignId: string | null, now: number, resolveCampaignFromStatus = false): string | null {
+  if (!resolveCampaignFromStatus || campaignId !== null) return campaignId;
+  if (data?.clientId !== clientId || !data.preview || !isNumericId(data.preview.campaignId)) return null;
+  return currentPreview(data,data.preview.campaignId,now,45_000)?.campaignId ?? null;
+}
+
 function compactArmReadiness(data: BudgetAutoStatus, campaignId: string | null, now: number, blockAutoStart: boolean) {
   if (blockAutoStart) return { reason: "มีรายการงบค้าง", refresh: false };
   if (!campaignId) return { reason: "เปิดจากแคมเปญที่ยืนยันแล้ว", refresh: false };
@@ -337,7 +345,7 @@ export function AutoBudgetStatusBody({ data, campaignId, now }: {
 }
 
 export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, refresh, refreshing = false, onChanged, variant = "panel", blockAutoStart = false,
-  compactTitleId, compactDetailsId, onToggleCompactDetails, showCompactDetails = false }: {
+  compactTitleId, compactDetailsId, onToggleCompactDetails, showCompactDetails = false, requirePersistentAuto = false }: {
   data: BudgetAutoStatus;
   campaignId: string | null;
   clientId: BudgetCapClientId;
@@ -351,6 +359,7 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
   compactDetailsId?: string;
   onToggleCompactDetails?: () => void;
   showCompactDetails?: boolean;
+  requirePersistentAuto?: boolean;
 }) {
   const [duration, setDuration] = useState("30");
   const [draft, setDraft] = useState<AutoDraft | null>(null);
@@ -367,7 +376,7 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
   const now = Date.now();
   const compact = variant === "campaign-form";
   // Website switches must not create an older, shorter-lived round as a fallback.
-  const requirePersistent = compact && supportsAutoWaitingForLive(clientId);
+  const requirePersistent = (compact || requirePersistentAuto) && supportsAutoWaitingForLive(clientId);
   const preview = data.clientId === clientId ? getAutoArmPreview(data, campaignId, now, requirePersistent) : null;
   const switchState = autoFormSwitchState(data, clientId);
   const continuous = isContinuous(data);
@@ -532,13 +541,16 @@ export function invalidateOtherAutoBudgetViews(queryClient: QueryClient, userId:
 }
 
 /** Mounted only for the expanded, scoped Creator row; server capabilities govern all controls. */
-export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = "panel", blockAutoStart = false, extraDetails }: {
+export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = "panel", blockAutoStart = false, extraDetails,
+  resolveCampaignFromStatus = false, onChanged }: {
   clientId: BudgetCapClientId;
   userId: number;
   campaignId: string | null;
   variant?: "panel" | "campaign-form";
   blockAutoStart?: boolean;
   extraDetails?: ReactNode;
+  resolveCampaignFromStatus?: boolean;
+  onChanged?: () => void;
 }) {
   const titleId = useId();
   const detailsId = useId();
@@ -547,7 +559,7 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
   const compact = variant === "campaign-form";
   // The scoped ledger summary already exposes a verified Stop action. Do not
   // ask TikTok for arming facts merely because the Edit form was opened.
-  const readCompactSummary = compact && campaignId === null;
+  const readCompactSummary = compact && campaignId === null && !resolveCampaignFromStatus;
   const query = useQuery({
     queryKey: readCompactSummary ? ["automation", "budget-auto-overview", userId, clientId] : ["automation", "budget-auto-status", userId, clientId, campaignId],
     queryFn: ({ signal }) => readCompactSummary ? fetchBudgetAutoOverviewStatus(clientId, signal) : fetchBudgetAutoStatus(clientId, signal),
@@ -558,16 +570,20 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
       : !readCompactSummary && (state.state.data?.canArm === true || state.state.data?.canStop === true) ? 20_000 : 60_000,
     refetchIntervalInBackground: false,
   });
-  if (!compact && statusUnavailable(query.error)) return null;
+  if (!compact && !resolveCampaignFromStatus && statusUnavailable(query.error)) return null;
+  const data = query.isSuccess && (!resolveCampaignFromStatus || query.data.clientId === clientId) ? query.data : null;
+  const effectiveCampaignId = resolveAutoPanelCampaign(data,clientId,campaignId,Date.now(),resolveCampaignFromStatus);
   const pendingText = query.isPending ? "กำลังตรวจสถานะ Auto…" : "ยังอ่านสถานะ Auto ไม่ได้";
   const summarySession = readCompactSummary && query.isSuccess ? query.data.continuousSession : null;
   const toggleDetails = () => setShowDetails((open) => !open);
-  const controls = query.isSuccess && <AutoBudgetControls key={`${userId}:${clientId}:${campaignId ?? "none"}`} data={query.data} clientId={clientId}
-    campaignId={campaignId} dataUpdatedAt={query.dataUpdatedAt} refresh={query.refetch} refreshing={query.isFetching} variant={variant} blockAutoStart={blockAutoStart}
+  const controls = data && <AutoBudgetControls key={`${userId}:${clientId}:${effectiveCampaignId ?? "none"}`} data={data} clientId={clientId}
+    campaignId={effectiveCampaignId} dataUpdatedAt={query.dataUpdatedAt} refresh={query.refetch} refreshing={query.isFetching} variant={variant} blockAutoStart={blockAutoStart}
+    requirePersistentAuto={resolveCampaignFromStatus}
     compactTitleId={titleId} compactDetailsId={detailsId} onToggleCompactDetails={toggleDetails} showCompactDetails={showDetails}
     onChanged={() => {
       // In summary mode the current query and overview are the same; the control's immediate refresh is enough.
       if (!readCompactSummary) void invalidateOtherAutoBudgetViews(queryClient, userId, clientId, campaignId);
+      onChanged?.();
     }} />;
   if (compact) return <section className={automationDisclosureFrame} aria-labelledby={titleId}>
     {controls || <AutomationDisclosureRow title="Auto budget increase" titleId={titleId} layout="compact-auto-row"
@@ -589,15 +605,16 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
   </section>;
 
   return <section className="mt-3 min-w-0 rounded-lg border border-border bg-card p-3.5 sm:p-4" aria-labelledby={titleId}>
-    <h3 id={titleId} className="flex items-center gap-2 text-base font-semibold"><Activity className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />เพิ่มงบอัตโนมัติ</h3>
+    <h3 id={titleId} className="flex items-center gap-2 text-base font-semibold"><Activity className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />{resolveCampaignFromStatus ? "Auto Budget Increase" : "เพิ่มงบอัตโนมัติ"}</h3>
     <p className="mt-1 text-sm text-muted-foreground">ใช้ถึง 80% → เพิ่มงบ 20% เมื่อผ่านเพดานและเงื่อนไขความปลอดภัย</p>
     <p className="mt-1 text-xs text-muted-foreground">ยอดใช้จากรายงาน TikTok อาจล่าช้า และการอ่านรายงานสำเร็จไม่ยืนยันว่ากำลังไลฟ์อยู่</p>
-    {query.isSuccess
+    {data
       ? <>
-        <AutoBudgetStatusBody data={query.data} campaignId={campaignId} now={Date.now()} />
+        <AutoBudgetStatusBody data={data} campaignId={effectiveCampaignId} now={Date.now()} />
         {controls}
+        {resolveCampaignFromStatus && effectiveCampaignId === null && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}
       </>
       : <><p role="status" className="mt-2 text-xs text-muted-foreground">{pendingText}</p>
-        {query.isError && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}</>}
+        {(query.isError || (resolveCampaignFromStatus && !query.isPending)) && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}</>}
   </section>;
 }

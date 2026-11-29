@@ -29,6 +29,17 @@ function capChangeError(error: unknown) {
   return "ยังยืนยันผลการบันทึกไม่ได้ กรุณาตรวจเพดานล่าสุดก่อนเริ่มใหม่ ระบบจะไม่ส่งคำสั่งเดิมซ้ำ";
 }
 
+/** Settings stay visible when editing is unavailable, without granting missing permissions. */
+export function budgetCapSettingsUnavailable(status: BudgetCapStatus | null, clientId: BudgetCapClientId, now: number): string | null {
+  if (canEditBudgetCap(status, clientId, now)) return null;
+  if (status?.clientId !== clientId) return "ยังไม่มีเพดานและสิทธิ์ล่าสุดที่ยืนยันได้ กรุณาตรวจข้อมูลอีกครั้ง";
+  if (status.cap?.locked) return "อ่านอย่างเดียว · มีรายการปรับงบที่ยังต้องตรวจสอบ กรุณาตรวจเพดานล่าสุด";
+  if (status.cap && !freshBudgetCap(status, now)) return "อ่านอย่างเดียว · ข้อมูลเพดานหมดอายุ กรุณาตรวจเพดานล่าสุด";
+  if (status.cap && status.cap.campaignCapMinor !== status.cap.clientDailyCapMinor) return "อ่านอย่างเดียว · เพดานต่อแคมเปญและเพดานรวมยังไม่ตรงกัน กรุณาตรวจเพดานล่าสุด";
+  if (status.capEditAllowed !== true) return "อ่านอย่างเดียว · บัญชีนี้ยังไม่มีสิทธิ์แก้เพดานจากเว็บ";
+  return "อ่านอย่างเดียว · ยังยืนยันเงื่อนไขการแก้เพดานไม่ได้ กรุณาตรวจเพดานล่าสุด";
+}
+
 export function BudgetCapEditor({
   active, blocked = false, clientId, displayName, status, loading, refreshStatus, onEditingChange, variant,
 }: {
@@ -40,7 +51,7 @@ export function BudgetCapEditor({
   loading: boolean;
   refreshStatus: () => Promise<unknown>;
   onEditingChange?: (editing: boolean) => void;
-  variant?: "campaign-form" | "account-ceiling";
+  variant?: "campaign-form" | "account-ceiling" | "settings";
 }) {
   const [now, setNow] = useState(Date.now);
   const [draft, setDraft] = useState<{ amount: string; review: BudgetCapReview | null } | null>(null);
@@ -53,13 +64,19 @@ export function BudgetCapEditor({
   const detailsId = useId();
   const known = status?.clientId === clientId ? status : null;
   const cap = known && freshBudgetCap(known, now) ? known.cap : null;
-  const canEdit = active && !blocked && canEditBudgetCap(known, clientId, now);
+  const canEdit = active && !blocked && !(variant === "settings" && loading) && canEditBudgetCap(known, clientId, now);
   const canConfirm = canEdit && !!draft?.review && canConfirmBudgetCap(draft.review, known, clientId, now);
   const unset = known && !known.cap && isAdditionalBudgetCapClientId(clientId);
   const compact = variant === "campaign-form" || variant === "account-ceiling";
+  const settings = variant === "settings";
   const accountCeiling = variant === "account-ceiling";
   const canUseEditor = !compact || showDetails;
   const missing = loading ? "กำลังตรวจสิทธิ์และเพดาน…" : unset ? "ยังไม่ได้ตั้งเพดานงบ" : "ยังไม่มีเพดานล่าสุดที่ยืนยันได้";
+  // A pristine settings field follows verified reads without opening an editing session.
+  // Only a user edit creates a draft; mounting never writes or blocks independent Auto settings.
+  const visibleDraft = draft ?? (settings ? { amount: canEdit && cap ? formatBudgetBaht(cap.clientDailyCapMinor).slice(1) : "", review: null } : null);
+  const unavailable = !active || blocked ? "อ่านอย่างเดียว · ยังแก้เพดานไม่ได้ในขณะนี้" : loading
+    ? "กำลังตรวจสิทธิ์และเพดาน…" : budgetCapSettingsUnavailable(known, clientId, now);
 
   useEffect(() => {
     if (!active && !compact) return;
@@ -84,8 +101,8 @@ export function BudgetCapEditor({
 
   function stage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canUseEditor || busy.current || !active || blocked || !draft || draft.review || !canEditBudgetCap(known, clientId, Date.now())) return;
-    const target = parseBudgetBaht(draft.amount);
+    if (!canUseEditor || busy.current || !active || blocked || (settings && loading) || !visibleDraft || visibleDraft.review || !canEditBudgetCap(known, clientId, Date.now())) return;
+    const target = parseBudgetBaht(visibleDraft.amount);
     if (target === null) {
       setNotice({ kind: "error", message: "กรอกเพดานเป็นบาทมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม" });
       return;
@@ -96,12 +113,13 @@ export function BudgetCapEditor({
       return;
     }
     setNotice(null);
-    setDraft({ ...draft, review: { expectedRevision: known?.cap?.revision ?? 0, currentCapMinor: current, capMinor: target } });
+    setDraft({ ...visibleDraft, review: { expectedRevision: known?.cap?.revision ?? 0, currentCapMinor: current, capMinor: target } });
+    if (settings) onEditingChange?.(true);
   }
 
   async function confirm() {
     const review = draft?.review;
-    if (!canUseEditor || busy.current || !active || blocked || !review || !canConfirmBudgetCap(review, known, clientId, Date.now())) return;
+    if (!canUseEditor || busy.current || !active || blocked || (settings && loading) || !review || !canConfirmBudgetCap(review, known, clientId, Date.now())) return;
     const input = { expectedRevision: review.expectedRevision, capMinor: review.capMinor };
     busy.current = true;
     setSubmitting(true);
@@ -126,8 +144,9 @@ export function BudgetCapEditor({
 
   const editor = (
     <div>
-      {compact ? <div className="space-y-1.5">
+      {compact || settings ? <div className="space-y-1.5">
         <p className="text-xs text-muted-foreground">เพดานรวมทุกแคมเปญของ Creator นี้ต่อวัน ไม่ใช่งบที่ส่งให้ TikTok</p>
+        {settings && cap && <p className="text-sm tabular-nums">เพดานปัจจุบัน {formatBudgetBaht(cap.clientDailyCapMinor)}</p>}
         {!cap && <p className="text-xs text-muted-foreground">{missing}</p>}
         {cap && cap.clientDailyCapMinor !== cap.campaignCapMinor && <p className="text-xs text-muted-foreground">เพดานต่อแคมเปญ {formatBudgetBaht(cap.campaignCapMinor)} · ต่างจากเพดานรวมต่อวัน</p>}
         {cap && <p className="text-xs text-muted-foreground">อ่านล่าสุด {time.format(new Date(cap.readAt))} น. เวลาไทย</p>}
@@ -138,7 +157,12 @@ export function BudgetCapEditor({
           <div className="text-xs text-muted-foreground sm:col-span-2"><dt className="sr-only">เวลาอ่านเพดาน</dt><dd>อ่านล่าสุด {time.format(new Date(cap.readAt))} น. เวลาไทย</dd></div>
         </dl>
       ) : <p className="text-sm text-muted-foreground">{missing}</p>}
-      {known?.capEditAllowed === true && !draft && (
+      {settings && unavailable && <p role="status" className="mt-3 text-sm text-muted-foreground">{unavailable}</p>}
+      {settings && <Button type="button" variant="ghost" className="mt-2 min-h-10" disabled={!active || loading || submitting}
+        onClick={() => void refreshStatus().catch(() => setNotice({ kind: "error", message: "ยังอ่านเพดานล่าสุดไม่ได้ กรุณาลองอีกครั้ง" }))}>
+        <RefreshCw className="h-4 w-4" aria-hidden />ตรวจเพดานล่าสุด
+      </Button>}
+      {!settings && known?.capEditAllowed === true && !draft && (
         <Button type="button" variant="outline" className="mt-3 min-h-10" disabled={!canEdit || submitting} onClick={openDraft}>
           <Pencil className="h-4 w-4" aria-hidden />{unset ? "ตั้งเพดานงบ" : "แก้เพดานงบ"}
         </Button>
@@ -159,16 +183,24 @@ export function BudgetCapEditor({
             <Button type="button" variant="outline" className="min-h-10" disabled={submitting} onClick={cancelDraft}>ยกเลิกแก้เพดาน</Button>
           </div>
         </div>
-      ) : draft ? (
-        <form onSubmit={stage} className={compact ? "mt-2.5 space-y-2" : "mt-3 space-y-2 rounded-md border border-border p-3"}>
+      ) : visibleDraft ? (
+        <form onSubmit={stage} className={compact || settings ? "mt-2.5 space-y-2" : "mt-3 space-y-2 rounded-md border border-border p-3"}>
           <label htmlFor={inputId} className="block text-sm font-medium">เพดานใหม่ของ {displayName} (บาท)</label>
-          {compact ? <CampaignAmountField id={inputId} autoComplete="off" maxLength={25} placeholder="เช่น 30,000" value={draft.amount} disabled={!canEdit}
-            onChange={(event) => setDraft({ amount: event.target.value, review: null })} />
-            : <Input id={inputId} type="text" inputMode="decimal" autoComplete="off" maxLength={25} placeholder="เช่น 30,000" value={draft.amount} disabled={!canEdit} onChange={(event) => setDraft({ amount: event.target.value, review: null })} />}
+          {compact || settings ? <CampaignAmountField id={inputId} autoComplete="off" maxLength={25} placeholder={settings ? "กรอกเพดานเป็นบาท" : "เช่น 30,000"} value={visibleDraft.amount} disabled={!canEdit || submitting}
+            onChange={(event) => {
+              if (busy.current || !active || blocked || (settings && loading) || !canEditBudgetCap(known, clientId, Date.now())) return;
+              setNotice(null);
+              setDraft({ amount: event.target.value, review: null });
+              if (settings) onEditingChange?.(true);
+            }} />
+            : <Input id={inputId} type="text" inputMode="decimal" autoComplete="off" maxLength={25} placeholder="เช่น 30,000" value={visibleDraft.amount} disabled={!canEdit} onChange={(event) => {
+              if (busy.current || !active || blocked || !canEditBudgetCap(known, clientId, Date.now())) return;
+              setDraft({ amount: event.target.value, review: null });
+            }} />}
           <p className="text-xs text-muted-foreground">เปลี่ยนเพดานเป็นกติกาสำหรับครั้งถัดไป ไม่ใช่การปรับงบ TikTok</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" className="min-h-10" disabled={!canEdit || !draft.amount.trim()}>ตรวจเพดานใหม่</Button>
-            <Button type="button" variant="outline" className="min-h-10" onClick={cancelDraft}>ยกเลิกแก้เพดาน</Button>
+            <Button type="submit" className="min-h-10" disabled={!canEdit || !visibleDraft.amount.trim() || submitting}>ตรวจเพดานใหม่</Button>
+            {(!settings || draft) && <Button type="button" variant="outline" className="min-h-10" onClick={cancelDraft}>ยกเลิกแก้เพดาน</Button>}
           </div>
         </form>
       ) : null}
@@ -176,6 +208,10 @@ export function BudgetCapEditor({
     </div>
   );
 
+  if (settings) return <section className="min-w-0" aria-labelledby={headingId}>
+    <h2 id={headingId} className="text-base font-semibold">Daily Ceiling</h2>
+    <div className="mt-2">{editor}</div>
+  </section>;
   if (!compact) return editor;
   return <section className={accountCeiling ? "min-w-0 rounded-md border border-amber-300/80 bg-amber-50 px-2 text-amber-950 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100" : automationDisclosureFrame} aria-labelledby={headingId}>
     <AutomationDisclosureRow title="Daily Ceiling" titleId={headingId} layout="compact-ceiling-row" compactCeiling={accountCeiling} status={<>

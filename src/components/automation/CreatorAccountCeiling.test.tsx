@@ -51,3 +51,27 @@ it("does not invent a first Daily Ceiling or write permissions for Boomkan", () 
   expect(post).not.toHaveBeenCalled();
   queries.clear();
 });
+
+it("opts into a direct scoped settings field without changing the default compact view or firing callbacks", () => {
+  const readAt = "2026-11-09T08:30:00.000Z";
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(readAt));
+  const post = vi.spyOn(http, "post");
+  const onChanged = vi.fn();
+  const queries = new QueryClient();
+  queries.setQueryData(["automation", "cap-status", 3, BOOMKAN_CAP_CLIENT_ID], { clientId: BOOMKAN_CAP_CLIENT_ID, capEditAllowed: true, cap: {
+    revision: 4, campaignCapMinor: 625_025, clientDailyCapMinor: 625_025, readAt, locked: false,
+  } });
+  const render = (variant?: "settings") => renderToStaticMarkup(<QueryClientProvider client={queries}>
+    <CreatorAccountCeiling clientId={BOOMKAN_CAP_CLIENT_ID} userId={3} displayName="Synthetic Boomkan" variant={variant} onChanged={onChanged} />
+  </QueryClientProvider>);
+  const html = render("settings");
+  expect(html).toContain(">Daily Ceiling</h2>");
+  expect(html).toContain('value="6,250.25"');
+  expect(html).toContain("ตรวจเพดานใหม่");
+  expect(html).not.toContain("aria-expanded");
+  expect(render()).toContain('data-layout="compact-ceiling-row"');
+  expect(render()).not.toContain("<input");
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  queries.clear();
+});

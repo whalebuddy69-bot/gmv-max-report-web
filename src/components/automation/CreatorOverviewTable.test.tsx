@@ -70,6 +70,22 @@ describe("Creator overview sorting", () => {
 });
 
 describe("Creator overview table", () => {
+  it("keeps account settings visible in the frozen identity column without expanding or showing optional columns", () => {
+    const rows = [{ ...base, clientId: "allmars77", tiktokUsername: "allmars77" }, { ...base, clientId: "srihiw" }];
+    const action = vi.fn((row: CreatorOverviewRow) => <button type="button" aria-label={`Auto / เพดาน ${row.clientId}`}>Auto / เพดาน</button>);
+    const html = renderToStaticMarkup(<CreatorOverviewTableView rows={rows} hidden={new Set([
+      "scheduleTime", "autoBudget", "totalBudgetMinor", "maxBudgetMinor", "viewerBoostBudgetMinor", "roiTarget", "costMinor", "gmvMinor", "roiActual",
+      "skuOrders", "costPerOrderMinor", "liveViews", "costPerLiveViewMinor",
+    ])} sort={{ key: "displayName", direction: "ascending" }} {...collapsed} renderAccountAction={action} onSort={() => {}} />);
+    expect(action).toHaveBeenCalledTimes(2);
+    expect(html).toContain('aria-label="Auto / เพดาน allmars77"');
+    expect(html).toContain('aria-label="Auto / เพดาน srihiw"');
+    expect(html).not.toContain('aria-expanded="true"');
+    const identityCells = [...html.matchAll(/<th scope="row"[^>]*>(.*?)<\/th>/g)].map(match => match[1]);
+    expect(identityCells).toHaveLength(2);
+    expect(identityCells.every(cell => cell?.includes("Auto / เพดาน"))).toBe(true);
+    expect(html.match(/<table\b/g)).toHaveLength(1);
+  });
   it("offers two column groups, scoped row controls, and distinct real zero / missing values", () => {
     const row = { ...base, active: true, tiktokUsername: "creator_verified", costMinor: 12_345, gmvMinor: 0, skuOrders: 0,
       scheduleTime: { startAt: "2026-11-07T22:00:00Z", endAt: "2026-11-08T01:00:00Z" }, autoBudget: "blocked" as const };
