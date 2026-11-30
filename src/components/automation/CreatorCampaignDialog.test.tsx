@@ -144,6 +144,26 @@ describe("Creator campaign picker", () => {
     queryClient.clear();
   });
 
+  it.each(["allmars77", "srihiw", "myushop4"])("offers account Auto review even when %s has an enabled row", (clientId) => {
+    const managed = { ...client, clientId };
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["automation", "campaigns-today", 1, clientId, managed.advertiserId, managed.tiktokAccountId, "2026-11-08"],
+      automationCampaignsTodaySchema.parse({ ...payload, clientId }), { updatedAt: now });
+    const post = vi.spyOn(http, "post");
+    const html = renderToStaticMarkup(<QueryClientProvider client={queryClient}>
+      <CreatorOverviewTableView rows={[buildCreatorOverviewRow(managed, {}, now)]} expanded={new Set([clientId])} hidden={new Set()}
+        sort={{ key: "displayName", direction: "ascending" }} onToggleExpand={() => {}} onSort={() => {}}
+        renderExpanded={(_row, layout) => <CreatorAccountCampaigns layout={layout} client={managed}
+          userId={1} now={now} onRefreshCampaign={() => {}} onSync={async () => null} />} />
+    </QueryClientProvider>);
+    expect(html).toContain("Active today");
+    expect(html).toContain("จัดการ Auto Budget ของบัญชี");
+    expect(html).not.toContain("Auto Budget Increase");
+    expect(queryClient.getQueryCache().find({ queryKey: ["automation", "budget-auto-status", 1, clientId, null] })).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
   it("keeps monitoring-only daily rows visible without exposing any campaign controls", () => {
     const readonly = { ...client, tiktokUsername: "fixture_creator", tiktokAccountId: null, monitoringOnly: true };
     expect(automationOverviewSchema.parse({ schemaVersion: 1, checkedAt: instant, coverage: "configured-creators-only", clients: [readonly] }).clients[0]).toMatchObject({ tiktokAccountId: null, monitoringOnly: true });

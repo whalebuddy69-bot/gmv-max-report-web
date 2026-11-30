@@ -145,12 +145,14 @@ export function CreatorCampaignBreakdownRows({ layout, rows, clientId, now, moni
   )} />;
 }
 
-function OptionalAccountAuto({ client, userId }: { client: AutomationClient; userId: number }) {
+function CreatorAccountAuto({ client, userId }: { client: AutomationClient; userId: number }) {
   const [open, setOpen] = useState(false);
   if (isMonitoringOnlyCreator(client) || !isBudgetCapClientId(client.clientId)) return null;
   return <details className="rounded-md border bg-card px-2.5" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary className="min-h-9 cursor-pointer py-2 text-xs font-medium">จัดการ Auto Budget ของบัญชี</summary>
-    {open && <div className="pb-2"><AutoBudgetStatusPanel clientId={client.clientId} userId={userId} campaignId={null} variant="campaign-form" /></div>}
+    {open && <div className="pb-2 [&>section]:mt-0">
+      <AutoBudgetStatusPanel clientId={client.clientId} userId={userId} campaignId={null} resolveCampaignFromStatus />
+    </div>}
   </details>;
 }
 
@@ -325,7 +327,7 @@ export function CreatorAccountCampaigns({ layout, client, userId, now, onSync, o
           {visible.some((row) => row.viewerBoostBudgetMinor == null) && <> · Viewer Boost ที่เป็น — ยังไม่มีข้อมูลยืนยัน <a className="underline underline-offset-2" href={viewerBoostHelp} target="_blank" rel="noopener noreferrer">ดูวิธีตั้งใน TikTok</a></>}
         </p>
         {!monitoringOnly && client.clientId === PILOT_BUDGET_CLIENT_ID && hasPendingCampaignOperation(userId) && <Button type="button" variant="outline" size="sm" className="min-h-10" onClick={(event) => open({ type: "recovery" }, event.currentTarget)}>ตรวจผลคำสั่งที่ค้าง</Button>}
-        {!monitoringOnly && !enabled.length && <OptionalAccountAuto client={client} userId={userId} />}
+        <CreatorAccountAuto client={client} userId={userId} />
       </div>
     </CreatorOverviewExpansionRow>
     {!monitoringOnly && <Dialog open={screen !== null} onOpenChange={(active) => { if (!active) close(); }}>
