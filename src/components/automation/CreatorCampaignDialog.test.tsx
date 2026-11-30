@@ -6,7 +6,7 @@ import { fetchScopedCampaignControlStatus } from "@/api/automationCampaign";
 import { automationCampaignsTodayPath, automationCampaignsTodaySchema, fetchAutomationCampaignsToday, type AutomationCampaignToday } from "@/api/automationCampaignsToday";
 import { http } from "@/api/client";
 import { buildCreatorOverviewRow } from "@/lib/creatorOverview";
-import { allowedLifecycleIntent, campaignsTodayForClient, CreatorAccountCampaigns, CreatorCampaignBreakdownRows, endedTodayRow, visibleCampaignBreakdown } from "./CreatorCampaignDialog";
+import { allowedLifecycleIntent, campaignDisplayBinding, campaignsTodayForClient, CreatorAccountCampaigns, CreatorCampaignBreakdownRows, endedTodayRow, mergeCampaignDisplay, visibleCampaignBreakdown } from "./CreatorCampaignDialog";
 import { CreatorOverviewTableView } from "./CreatorOverviewTable";
 
 const instant = "2026-11-08T07:00:00Z";
@@ -28,6 +28,65 @@ const payload = { schemaVersion: 1, checkedAt: instant, clientId: client.clientI
 afterEach(() => vi.restoreAllMocks());
 
 describe("Creator campaign picker", () => {
+  it("accepts an optional multi-campaign review hint without inventing a selected financial campaign",()=>{
+    const value=automationOverviewSchema.parse({schemaVersion:1,checkedAt:instant,coverage:"configured-creators-only",clients:[{...client,access:"unavailable",campaignReviewRequired:true}]});
+    expect(value.clients[0]?.campaignReviewRequired).toBe(true);expect(value.clients[0]?.campaign).toBeNull();
+  });
+  it("parses bounded foreign display rows separately and ignores malformed, duplicate, cross-colliding or privileged extras",()=>{
+    const foreign={campaignId:"12345699",campaignName:"Another Creator",operationStatus:"ENABLE",kind:"creator",reason:"DIFFERENT_CREATOR_IDENTITY"};
+    const value=automationCampaignsTodaySchema.parse({...payload,readOnlyCampaigns:[foreign]});
+    expect(value.readOnlyCampaigns).toEqual([foreign]);expect(value.campaigns).toEqual([active,stopped]);
+    for(const readOnlyCampaigns of [[{...foreign,kind:"shop"}],[{...foreign,reason:"OWN"}],[{...foreign,budgetMinor:100}],
+      [foreign,foreign],[{...foreign,campaignId:active.campaignId}],Array.from({length:11},(_,i)=>({...foreign,campaignId:String(12345690+i)}))]){
+      const safe=automationCampaignsTodaySchema.parse({...payload,readOnlyCampaigns});
+      expect(safe.readOnlyCampaigns).toBeUndefined();expect(safe.campaigns).toEqual([active,stopped]);expect(safe.coverage).toBe("partial");
+    }
+  });
+  it("merges a fresh same-binding overview and prior read into partial display only, never writable candidates",()=>{
+    const currentClient={...client,campaign:{campaignId:"12345699",campaignName:"New current",campaignStatus:"ACTIVE",dailyBudgetMinor:500_000,
+      spendMinor:0,targetRoi:4,currency:"THB"}} satisfies AutomationClient;
+    const binding=campaignDisplayBinding(currentClient,1,now),data=automationCampaignsTodaySchema.parse(payload);
+    const merged=mergeCampaignDisplay({client:currentClient,userId:1,now,
+      current:{binding,data:{...data,coverage:"partial",campaigns:[stopped]}},previous:{binding,data}});
+    expect(merged.rows.map(row=>row.campaignId)).toEqual([stopped.campaignId,active.campaignId,"12345699"]);
+    expect(merged.writableRows).toEqual([stopped]);
+    for(const row of merged.rows.filter(row=>row.displayOnly))expect(allowedLifecycleIntent(row,client.clientId,false,now)).toBeNull();
+    const failed=mergeCampaignDisplay({client:currentClient,userId:1,now,previous:{binding,data},readFailed:true});
+    expect(failed.writableRows).toEqual([]);expect(failed.rows.every(row=>row.displayOnly)).toBe(true);
+    const complete=mergeCampaignDisplay({client:currentClient,userId:1,now,current:{binding,data:{...data,campaigns:[]}}});
+    expect(complete.rows).toEqual([]); // a verified complete response is not overridden
+  });
+  it("does not reuse prior identities, users, days, or expired observations",()=>{
+    const data=automationCampaignsTodaySchema.parse(payload),binding=campaignDisplayBinding(client,1,now);
+    for(const previous of [{binding:"another-binding",data},{binding,data:{...data,reportingDate:"2026-11-07"}},
+      {binding,data:{...data,observedAt:"2026-11-08T06:54:00Z"}}]){
+      expect(mergeCampaignDisplay({client,userId:1,now,previous,readFailed:true}).rows).toEqual([]);
+    }
+    expect(mergeCampaignDisplay({client,userId:2,now,previous:{binding,data},readFailed:true}).rows).toEqual([]);
+    expect(mergeCampaignDisplay({client:{...client,tiktokAccountId:"new-binding"},userId:1,now,previous:{binding,data},readFailed:true}).rows).toEqual([]);
+  });
+  it("lets fresh foreign identity evidence suppress stale own rows and overview fallbacks for those IDs",()=>{
+    const currentClient={...client,campaign:{campaignId:active.campaignId,campaignName:active.campaignName,campaignStatus:"ACTIVE",dailyBudgetMinor:600_000,
+      spendMinor:0,targetRoi:4,currency:"THB"}} satisfies AutomationClient;
+    const binding=campaignDisplayBinding(currentClient,1,now),data=automationCampaignsTodaySchema.parse(payload);
+    const foreign={campaignId:active.campaignId,campaignName:"Other Creator now",operationStatus:"ENABLE",kind:"creator",reason:"DIFFERENT_CREATOR_IDENTITY"} as const;
+    const merged=mergeCampaignDisplay({client:currentClient,userId:1,now,previous:{binding,data},
+      current:{binding,data:{...data,coverage:"partial",campaigns:[stopped],readOnlyCampaigns:[foreign]}}});
+    expect(merged.rows.map(row=>row.campaignId)).toEqual([stopped.campaignId]);expect(merged.writableRows).toEqual([stopped]);
+    expect(merged.readOnlyCampaigns).toEqual([foreign]);
+  });
+  it("renders other identities in a separate read-only section with no control or metric authority",()=>{
+    const queries=new QueryClient(),foreign={campaignId:"12345699",campaignName:"Foreign channel",operationStatus:"ENABLE",kind:"creator",reason:"DIFFERENT_CREATOR_IDENTITY"};
+    queries.setQueryData(["automation","campaigns-today",1,client.clientId,client.advertiserId,client.tiktokAccountId,"2026-11-08"],
+      automationCampaignsTodaySchema.parse({...payload,readOnlyCampaigns:[foreign]}),{updatedAt:now});
+    const html=renderToStaticMarkup(<QueryClientProvider client={queries}><CreatorOverviewTableView rows={[buildCreatorOverviewRow(client,{},now)]}
+      expanded={new Set([client.clientId])} hidden={new Set()} sort={{key:"displayName",direction:"ascending"}} onToggleExpand={()=>{}} onSort={()=>{}}
+      renderExpanded={(_row,layout)=><CreatorAccountCampaigns layout={layout} client={{...client,campaignReviewRequired:true}} userId={1} now={now} onRefreshCampaign={()=>{}} onSync={async()=>null}/>}/></QueryClientProvider>);
+    expect(html).toContain("ระบบไม่เลือกแคมเปญสำหรับ Auto เอง");
+    const section=html.match(/<section aria-label="แคมเปญ Creator ช่องอื่นใน Ad Account นี้".*?<\/section>/)?.[0]??"";
+    expect(section).toContain("Foreign channel");expect(section).toContain("12345699");
+    expect(section).not.toMatch(/<button|<input|<form|฿|role="switch"/);queries.clear();
+  });
   it("keeps actual ROI and target separate and rejects duplicate rows or unverified stopped activity", () => {
     const parsed = automationCampaignsTodaySchema.parse(payload);
     expect(parsed.campaigns[1]).toMatchObject({ operationStatus: "DISABLE", roi: 2.5, targetRoi: 4 });
@@ -109,12 +168,13 @@ describe("Creator campaign picker", () => {
     queryClient.clear();
   });
 
-  it("includes every verified positive-cost row and keeps an enabled zero-cost campaign visible for management", () => {
+  it("includes verified activity even with zero/null Cost, but not an ended no-activity row", () => {
     const noCost = { ...stopped, campaignId: "12345681", spendMinor: 0, roi: null };
     const noReport = { ...stopped, campaignId: "12345682", spendMinor: null, roi: null };
     const liveWithoutSpend = { ...active, spendMinor: 0, roi: null };
-    expect(visibleCampaignBreakdown([stopped, noCost, noReport, liveWithoutSpend], now).map((row) => row.campaignId))
-      .toEqual([active.campaignId, stopped.campaignId]);
+    const endedNoActivity={...active,campaignId:"12345683",scheduleEndAt:instant,activityToday:false,spendMinor:0,roi:null};
+    expect(visibleCampaignBreakdown([stopped, noCost, noReport, liveWithoutSpend,endedNoActivity], now).map((row) => row.campaignId))
+      .toEqual([active.campaignId, stopped.campaignId,noCost.campaignId,noReport.campaignId]);
   });
 
   it("shows an expired but still ENABLE campaign as ended and its switch off", () => {

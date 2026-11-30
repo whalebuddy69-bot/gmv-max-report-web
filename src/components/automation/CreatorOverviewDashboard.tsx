@@ -89,7 +89,7 @@ export function CreatorOverviewSummary({ rows }: { rows: readonly CreatorOvervie
 
 function HistoryPane({ client, userId, now }: { client: AutomationClient; userId: number; now: number }) {
   const result = useQuery(performanceQuery(client, userId, now));
-  const payload = creatorRowPerformance(result.isSuccess ? result.data : undefined, client, Math.max(now, result.dataUpdatedAt));
+  const payload = creatorRowPerformance(!automationAccessDenied(result.error) ? result.data : undefined, client, Math.max(now, result.dataUpdatedAt));
   if (client.access === "verified" && !isFreshAutomationClient(client, now)) {
     return <EmptyState title="ยังไม่มีสถานะบัญชีล่าสุด" description="ลองกดอัปเดตสถานะด้านบนเพื่ออ่านรายงานของบัญชีนี้" />;
   }
@@ -130,7 +130,7 @@ function OverviewPane({ clients, userId, now, onSync, onRefreshCampaign }: {
     const result = performance[index];
     return buildCreatorOverviewRow(client, {
       ...policies.get(client.clientId),
-      performance: result?.isSuccess ? result.data : undefined,
+      performance: result && !automationAccessDenied(result.error) ? result.data : undefined,
     }, Math.max(now, result?.dataUpdatedAt ?? 0));
   });
   const byId = new Map(clients.map((client) => [client.clientId, client]));
@@ -157,7 +157,7 @@ function OverviewPane({ clients, userId, now, onSync, onRefreshCampaign }: {
         layout={layout} client={client} userId={userId} now={now} onSync={onSync} onRefreshCampaign={onRefreshCampaign} /> : null;
     }} />
     <p className="text-xs leading-relaxed text-muted-foreground">
-      ยอดสรุประดับบัญชีใช้ข้อมูลเดิมของแคมเปญที่เปิดอยู่ · กดขยายเพื่อดูแคมเปญที่มี Cost วันนี้แยกกัน · Status “Live” หมายถึงแคมเปญเปิดอยู่ ไม่ยืนยันว่าห้องกำลังไลฟ์ · «—» คือไม่มีข้อมูลหรือยังคำนวณไม่ได้
+      ยอดสรุประดับบัญชีใช้ข้อมูลเดิมของแคมเปญที่เปิดอยู่ · กดขยายเพื่อดูแคมเปญที่มีกิจกรรมวันนี้แยกกัน · Status “Live” หมายถึงแคมเปญเปิดอยู่ ไม่ยืนยันว่าห้องกำลังไลฟ์ · «—» คือไม่มีข้อมูลหรือยังคำนวณไม่ได้
     </p>
   </>;
 }

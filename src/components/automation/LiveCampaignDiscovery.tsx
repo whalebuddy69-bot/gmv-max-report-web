@@ -18,7 +18,6 @@ import { BANGKOK } from "@/lib/automation";
 import { cn } from "@/lib/utils";
 import { groupLiveDiscoveryCampaigns, type LiveDiscoveryGroup } from "./liveDiscoveryGroups";
 
-const DEFAULT_VISIBLE_GROUPS = 6;
 const REFRESHING_POLL_MS = 10_000;
 const IDLE_POLL_MS = 60_000;
 const MAX_FAST_POLL_MS = 4 * 60_000;
@@ -148,8 +147,8 @@ function DiscoveryGroupRows({ group, tracked, showFollowColumn, highlights, onSe
         </Button>
       </td>
       {showFollowColumn && <td className="p-0 text-center align-middle">
-        {tracked ? <span className="inline-flex size-10 items-center justify-center text-muted-foreground" title="Ad Account นี้มีในบัญชี Creator แล้ว">
-          <Check className="size-4" aria-hidden="true" /><span className="sr-only">Ad Account นี้มีในบัญชี Creator แล้ว</span>
+        {tracked ? <span className="inline-flex size-10 items-center justify-center text-muted-foreground" title="Ad Account นี้อยู่ในภาพรวมแล้ว แต่สิทธิ์ Creator แต่ละช่องต้องตรวจแยกกัน">
+          <Check className="size-4" aria-hidden="true" /><span className="sr-only">Ad Account นี้อยู่ในภาพรวมแล้ว แต่สิทธิ์ Creator แต่ละช่องต้องตรวจแยกกัน</span>
         </span> : onSelect && firstEnrollment && group.creatorEnrollments.length === 1 ? <FollowCreatorButton row={firstEnrollment} onSelect={onSelect} /> : chooseCreator ?
           <Button type="button" variant="ghost" size="icon" className="size-10 text-primary hover:text-primary" aria-controls={detailsId} aria-expanded={expanded}
             aria-label={`เลือกช่อง Creator เพื่อติดตามจาก ${group.name}`} title="เลือกช่อง Creator เพื่อติดตาม" onClick={() => setExpanded((open) => !open)}>
@@ -207,13 +206,12 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
   const searchId = useId();
   const [search, setSearch] = useState("");
   const [accountFilter, setAccountFilter] = useState<AccountFilter>("all");
-  const [showAll, setShowAll] = useState(false);
   const rows = snapshot?.campaigns ?? [];
   const matched = new Set(filterDiscoveredLiveCampaigns(rows, search, accountFilter).map(campaignKey));
   // A search for one campaign finds its group without hiding the other channels
   // or reducing the group's real campaign count.
   const matchedGroups = groupLiveDiscoveryCampaigns(rows).filter(group => group.campaigns.some(row => matched.has(campaignKey(row))));
-  const visible = showAll ? matchedGroups : matchedGroups.slice(0, DEFAULT_VISIBLE_GROUPS);
+  const visible = matchedGroups;
   const highlights = search.trim() ? matched : null;
   const advertiserCount = new Set(rows.map((row) => row.advertiserId)).size;
   const hasCoverage = snapshot !== undefined && (snapshot.checkedAt !== null || snapshot.accountsTotal > 0);
@@ -242,7 +240,7 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
     <div className="space-y-1.5 px-2.5 pb-2 sm:px-3">
       {hasCoverage && <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{rows.length} แคมเปญใน {advertiserCount} Ad Accounts</span>
-        <span>· ตรวจครบ {snapshot.accountsChecked}/{snapshot.accountsTotal} บัญชี</span>
+        <span>· ตรวจครบ {snapshot.accountsChecked}/{snapshot.accountsTotal} บัญชี · แสดง {visible.length}/{groupLiveDiscoveryCampaigns(rows).length} กลุ่ม</span>
         {snapshot.checkedAt && <span>· รอบล่าสุด {checkedTime.format(new Date(snapshot.checkedAt))} (เวลาไทย)</span>}
       </p>}
       {(pending || refreshing) && <p role="status" className="text-xs text-muted-foreground">
@@ -258,7 +256,7 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
       {rows.length > 0 && <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
         <div role="group" aria-label="กรองประเภทบัญชี" className="flex min-w-0 rounded-lg border border-input p-0.5">
           {accountFilters.map(({ value, label }) => <Button key={value} type="button" size="sm" variant={accountFilter === value ? "secondary" : "ghost"}
-            className="min-h-9 px-2.5" aria-pressed={accountFilter === value} onClick={() => { setAccountFilter(value); setShowAll(false); }}>
+            className="min-h-9 px-2.5" aria-pressed={accountFilter === value} onClick={() => setAccountFilter(value)}>
             {label}
           </Button>)}
         </div>
@@ -267,7 +265,7 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <Input id={searchId} type="search" autoComplete="off" value={search} className="h-9 pl-8 text-base placeholder:text-xs sm:text-sm"
             placeholder="ค้นหา @username, ร้าน, บัญชี หรือแคมเปญ"
-            onChange={(event) => { setSearch(event.target.value); setShowAll(false); }} />
+            onChange={(event) => setSearch(event.target.value)} />
         </div>
       </div>}
       {rows.length === 0 && snapshot?.state === "ready" && !error && <p className="text-sm text-muted-foreground">
@@ -275,9 +273,10 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
       </p>}
       {rows.length > 0 && matchedGroups.length === 0 && <p className="text-sm text-muted-foreground">ไม่พบรายการที่ตรงกับตัวกรอง</p>}
     </div>
-    {visible.length > 0 && <table className="w-full table-fixed border-t border-border text-left">
+    {visible.length > 0 && <div role="region" aria-label="กลุ่มแคมเปญ LIVE ทั้งหมดที่ตรงกับตัวกรอง" tabIndex={0} className="max-h-[min(34rem,65dvh)] overflow-auto border-t border-border">
+    <table className="w-full table-fixed text-left">
       <caption className="sr-only">รายการแคมเปญ LIVE ที่เปิดสวิตช์</caption>
-      <thead className="bg-muted/65 text-[10px] text-muted-foreground sm:text-xs">
+      <thead className="sticky top-0 z-10 bg-card text-[10px] text-muted-foreground sm:text-xs">
         <tr>
           <th scope="col" className="px-2 py-1.5 font-semibold sm:px-3">บัญชี / ร้านค้า</th>
           <th scope="col" className="w-[4.5rem] px-1 py-1.5 font-semibold sm:w-32 sm:px-2">สถานะ</th>
@@ -287,13 +286,8 @@ export function LiveCampaignDiscoveryContent({ snapshot, pending, refreshing, er
       </thead>
       {visible.map((group) => <DiscoveryGroupRows key={group.key} group={group} tracked={tracked(group)} showFollowColumn={showFollowColumn}
         highlights={highlights} onSelect={canFollow(group) ? onSelectCreator : undefined} />)}
-    </table>}
-    {matchedGroups.length > DEFAULT_VISIBLE_GROUPS && <footer className="border-t border-border px-2.5 py-1 sm:px-3">
-      <Button type="button" variant="ghost" size="sm" className="min-h-10" aria-expanded={showAll}
-        onClick={() => setShowAll(!showAll)}>
-        {showAll ? `แสดง ${DEFAULT_VISIBLE_GROUPS} กลุ่มแรก` : `แสดงทั้งหมด ${matchedGroups.length} กลุ่ม`}
-      </Button>
-    </footer>}
+    </table></div>}
+    {visible.length > 0 && <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">แสดงทุกกลุ่มที่ตรงกับตัวกรอง · กดจำนวนแคมเปญเพื่อดูชื่อและ Campaign ID · Ad Account ที่อยู่ในภาพรวมไม่ได้ให้สิทธิ์ควบคุม Creator ทุกช่อง</p>}
   </section>;
 }
 

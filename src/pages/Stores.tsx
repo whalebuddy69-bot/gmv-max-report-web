@@ -816,7 +816,7 @@ function AuthorizeOutcomeBanner({
   );
 }
 
-/** Starts the consent flow for the one ad account that holds GMV Max rights here */
+/** Starts consent for the exclusive ad account or renews the existing sync target. */
 function AuthorizeAction({ store }: { store: StoreAuthorizationRow }) {
   const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -829,14 +829,13 @@ function AuthorizeAction({ store }: { store: StoreAuthorizationRow }) {
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const target = store.exclusiveAdvertiserId;
-  if (!target) return null;
+  const target = store.exclusiveAdvertiserId ?? store.advertiserId;
 
   async function mint(): Promise<{ url: string; expiresAt: string } | null> {
     setBusy(true);
     setError(null);
     try {
-      const next = await createAuthorizeLink(target as string, store.storeId);
+      const next = await createAuthorizeLink(target, store.storeId);
       setLink(next);
       return next;
     } catch (err) {
@@ -870,7 +869,7 @@ function AuthorizeAction({ store }: { store: StoreAuthorizationRow }) {
       <div>
         <p className="text-xs font-medium">ต้อง authorize ad account นี้ก่อน</p>
         <p className="tabular mt-0.5 font-mono text-xs text-muted-foreground">
-          {store.exclusiveAdvertiserName ?? "?"} ({target})
+          {store.exclusiveAdvertiserName ? `${store.exclusiveAdvertiserName} (${target})` : target}
         </p>
       </div>
 

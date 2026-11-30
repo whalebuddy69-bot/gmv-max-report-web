@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock3, RefreshCw } from "lucide-react";
 import { fetchAutomationOverview } from "@/api/automation";
 import { ApiError } from "@/api/client";
@@ -8,6 +9,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/shared/StateV
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BANGKOK } from "@/lib/automation";
+import { refreshMountedAutomationReads } from "@/lib/automationRefresh";
 import { useAuthStore } from "@/store/authStore";
 
 const time = new Intl.DateTimeFormat("th-TH", { timeZone: BANGKOK, dateStyle: "medium", timeStyle: "short" });
@@ -16,6 +18,9 @@ const SECTION = "min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5";
 
 export function AutomationPage() {
   const userId = useAuthStore((state) => state.user?.id);
+  const queryClient = useQueryClient();
+  const refreshing = useRef(false);
+  const [refreshingViews,setRefreshingViews] = useState(false);
   const overview = useQuery({
     queryKey: ["automation", "overview", userId],
     queryFn: ({ signal }) => fetchAutomationOverview(signal),
@@ -32,8 +37,13 @@ export function AutomationPage() {
   const data = !automationAccessDenied(overview.error) ? overview.data ?? null : null;
   const now = Date.now();
   async function syncOverview() {
-    const refreshed = await overview.refetch({ cancelRefetch: false });
-    return refreshed.isSuccess ? refreshed.data ?? null : null;
+    if (refreshing.current || userId === undefined) return null;
+    refreshing.current=true;setRefreshingViews(true);
+    try {
+      const refreshed = await overview.refetch({ cancelRefetch: false });
+      if (!automationAccessDenied(refreshed.error)) await refreshMountedAutomationReads(queryClient,userId);
+      return refreshed.isSuccess ? refreshed.data ?? null : null;
+    } finally { refreshing.current=false;setRefreshingViews(false); }
   }
 
   return (
@@ -47,8 +57,8 @@ export function AutomationPage() {
             </div>
             <p className="mt-1 text-sm text-muted-foreground">ค้นหาแคมเปญ LIVE ที่เปิดสวิตช์ และจัดการบัญชี Creator ที่ตั้งค่าไว้</p>
           </div>
-          <Button type="button" variant="outline" className="min-h-10" onClick={() => void overview.refetch()} disabled={overview.isFetching || automationAccessDenied(overview.error)}>
-            <RefreshCw className="h-4 w-4" aria-hidden /> อัปเดตสถานะ
+          <Button type="button" variant="outline" className="min-h-10" onClick={() => void syncOverview()} disabled={refreshingViews || overview.isFetching || automationAccessDenied(overview.error)}>
+            <RefreshCw className="h-4 w-4" aria-hidden /> {refreshingViews ? "กำลังอัปเดตข้อมูลที่แสดง…" : "อัปเดตสถานะ"}
           </Button>
         </div>
         {overview.isPending ? <LoadingState label="กำลังตรวจสอบสิทธิ์และสถานะแคมเปญ…" /> : overview.isError && !data ? (
@@ -67,7 +77,7 @@ export function AutomationPage() {
             </p>
             {overview.isError && <p role="status" className="text-xs text-muted-foreground">รีเฟรชภาพรวมไม่สำเร็จ · คำสั่งยังต้องตรวจข้อมูลและสิทธิ์ล่าสุด</p>}
             {userId !== undefined && <CreatorOverviewDashboard key={userId} data={data} userId={userId} now={now}
-              onSync={syncOverview} onRefreshCampaign={() => void overview.refetch()} />}
+              onSync={syncOverview} onRefreshCampaign={() => void syncOverview()} />}
           </>
         ) : null}
       </div>

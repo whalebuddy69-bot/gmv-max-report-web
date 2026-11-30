@@ -40,9 +40,11 @@ export function CreatorHistoricalPerformanceBody({
   client, payload, view, metric,
 }: Pick<HistoricalProps, "client" | "payload"> & { view: View; metric: AutomationMetric }) {
   const exact = payload !== null && client.access === "verified" && performanceMatchesClient(payload, client) ? payload : null;
-  if (!exact || exact.state !== "available" || !exact.observedAt || exact.series.length === 0) {
+  if (!exact || exact.state !== "available" || !exact.observedAt) {
     return <EmptyState title="ยังไม่มีรายงานที่ยืนยันได้สำหรับแคมเปญนี้" description="ระบบไม่ใช้ตัวเลขจากบัญชี แคมเปญ หรือวันอื่น และไม่แทนข้อมูลที่ขาดด้วยศูนย์" />;
   }
+  if (exact.series.length === 0) return <EmptyState title="ยังไม่พบกิจกรรมในรายงานรายชั่วโมงวันนี้"
+    description="อ่านรายงานของแคมเปญนี้แล้ว แต่ TikTok ยังไม่ส่งแถวกิจกรรมรายชั่วโมง ไม่ใช่การยืนยันว่ายอดใช้เป็นศูนย์ · ดูยอดรายวันได้ที่แคมเปญวันนี้ และกดอัปเดตรายงานเพื่อตรวจอีกครั้ง" />;
   const latest = readTime.format(new Date(exact.observedAt));
   const caption = <p className="text-xs text-muted-foreground">
     {exact.series.length} ชั่วโมงที่ได้รับ · อ่านรายงาน {latest} น. (เวลาไทย)
@@ -111,11 +113,12 @@ export function CreatorHistoricalPerformance({ client, result, payload }: Histor
       <EmptyState title={client.access === "verified" ? "ไม่พบแคมเปญที่เปิดอยู่" : "ยังอ่านรายงานของบัญชีนี้ไม่ได้"} />
     ) : denied ? (
       <EmptyState title="ยังเปิดรายงานของบัญชีนี้ไม่ได้" />
-    ) : result.isError ? (
+    ) : result.isError && !payload ? (
       <EmptyState title="อ่านรายงานล่าสุดไม่สำเร็จ" description="ลองกดอัปเดตรายงานอีกครั้ง" />
     ) : result.isPending ? (
       <LoadingState label="กำลังอ่านรายงานรายชั่วโมง…" />
     ) : <>
+      {result.isError&&payload&&<p role="status" className="text-xs text-warning">อ่านรอบใหม่ไม่สำเร็จ · แสดงรายงานรอบก่อนที่ยังตรงบัญชี แคมเปญ วัน และยังไม่หมดอายุ</p>}
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="ช่วงรายงาน" className="inline-flex rounded-lg border border-border p-1">
           <Button type="button" size="sm" variant={view === "hourly" ? "secondary" : "ghost"} className="min-h-10" aria-pressed={view === "hourly"} onClick={() => setView("hourly")}>รายชั่วโมง</Button>

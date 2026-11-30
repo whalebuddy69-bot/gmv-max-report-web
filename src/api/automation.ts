@@ -34,6 +34,7 @@ const clientSchema = z.object({
   access: z.enum(["verified", "unavailable"]),
   accessReason: z.enum(["needs-authorization", "identity-unverified", "upstream-unavailable"]).optional(),
   budgetControlAvailable: z.boolean().optional(),
+  campaignReviewRequired: z.literal(true).optional(),
   observedAt: instant.nullable(),
   reportingDate: day.nullable(),
   campaign: campaignSchema.nullable(),

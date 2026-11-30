@@ -35,6 +35,12 @@ const summaryRows = (html: string) => html.match(/<tr\b[^>]*data-discovery-summa
 afterEach(() => vi.restoreAllMocks());
 
 describe("LIVE GMV Max discovery", () => {
+  it("renders every matching group by default in a scrollable region without implying Creator control",()=>{
+    const campaigns=Array.from({length:9},(_,i)=>({...creator,advertiserId:String(9000000000020+i),campaignId:String(9000000000120+i),advertiserName:`Account ${i}`}));
+    const html=render({...snapshot,campaigns});expect(summaryRows(html)).toHaveLength(9);
+    expect(html).toContain("แสดง 9/9 กลุ่ม");expect(html).toContain("กลุ่มแคมเปญ LIVE ทั้งหมดที่ตรงกับตัวกรอง");
+    expect(html).toContain("ไม่ได้ให้สิทธิ์ควบคุม Creator ทุกช่อง");expect(html).not.toContain("แสดงทั้งหมด 9 กลุ่ม");
+  });
   it("validates IDs, usernames, Shop linking and complete coverage; allows equal campaign IDs on different advertisers", () => {
     expect(automationLiveDiscoverySchema.safeParse(snapshot).success).toBe(true);
     for (const row of [
@@ -89,7 +95,7 @@ describe("LIVE GMV Max discovery", () => {
     expect(eligible.match(/เพิ่มในบัญชี Creator/g)).toHaveLength(1);
     expect(summaryRows(eligible).some(row => row.includes('aria-label="เพิ่มในบัญชี Creator @verified.creator"'))).toBe(true);
     const managed = view(available, new Set([ads]));
-    expect(managed).toContain("มีในบัญชี Creator แล้ว");
+    expect(managed).toContain("Ad Account นี้อยู่ในภาพรวมแล้ว แต่สิทธิ์ Creator แต่ละช่องต้องตรวจแยกกัน");
     expect(managed).not.toContain("เพิ่มในบัญชี Creator");
     expect(view(available, new Set(), true)).not.toContain("เพิ่มในบัญชี Creator");
     expect(view({ ...available, state: "unavailable" })).not.toContain("เพิ่มในบัญชี Creator");

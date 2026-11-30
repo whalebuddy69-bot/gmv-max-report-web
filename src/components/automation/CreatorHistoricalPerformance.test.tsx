@@ -25,6 +25,13 @@ const payload: AutomationPerformance = {
 const result = { isPending: false, isError: false, isFetching: false } as UseQueryResult<AutomationPerformance, Error>;
 
 describe("Creator historical performance", () => {
+  it("distinguishes a verified empty hourly report from unavailable data without fabricating zero spend",()=>{
+    const html=renderToStaticMarkup(<CreatorHistoricalPerformanceBody client={client} payload={{...payload,series:[]}} view="hourly" metric="spendMinor"/>);
+    expect(html).toContain("ยังไม่พบกิจกรรมในรายงานรายชั่วโมงวันนี้");expect(html).toContain("ไม่ใช่การยืนยันว่ายอดใช้เป็นศูนย์");
+    expect(html).not.toContain("<table");expect(html).not.toContain("฿0");
+    const unavailable=renderToStaticMarkup(<CreatorHistoricalPerformanceBody client={client} payload={null} view="hourly" metric="spendMinor"/>);
+    expect(unavailable).toContain("ยังไม่มีรายงานที่ยืนยันได้");expect(unavailable).not.toContain("ยังไม่พบกิจกรรม");
+  });
   it("summarizes only returned hours and computes a spend-weighted ROI instead of averaging the ratios", () => {
     expect(summarizeReportedHours(series)).toEqual({ spendMinor: 5000, gmvMinor: 13_000, orders: null, roi: 2.6, liveViews: 40 });
     expect(summarizeReportedHours([point({ spendMinor: 0 }), point({ spendMinor: null })])).toMatchObject({ spendMinor: null, roi: null });

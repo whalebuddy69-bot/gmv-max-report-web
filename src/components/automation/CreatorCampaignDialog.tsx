@@ -28,7 +28,11 @@ type DialogProps = {
   onRefreshCampaign: () => void;
   onSync: () => Promise<AutomationOverview | null>;
 };
-type Row = Omit<AutomationCampaignToday, "scheduleStartAt" | "scheduleEndAt"> & { scheduleStartAt?: string | null; scheduleEndAt?: string | null };
+type Row = Omit<AutomationCampaignToday, "scheduleStartAt" | "scheduleEndAt"> & {
+  scheduleStartAt?: string | null; scheduleEndAt?: string | null;
+  displayOnly?: true; displaySource?: "overview" | "previous";
+};
+type ScopedSnapshot = {binding:string;data:AutomationCampaignsToday};
 type Screen = { type: "edit"; id: string } | { type: "create" } | { type: "recovery" } | { type: "lifecycle"; row: Row; action: "PAUSE" | "RESUME" };
 const numericCampaign = /^[1-9]\d{5,30}$/;
 
@@ -41,11 +45,39 @@ export function campaignsTodayForClient(data: AutomationCampaignsToday | undefin
 function overviewFallback(client: AutomationClient, now: number): Row[] {
   const campaign = isFreshAutomationClient(client, now) ? client.campaign : null;
   if (!campaign) return [];
-  return [{ campaignId: campaign.campaignId, campaignName: campaign.campaignName, operationStatus: "ENABLE",
+  return [{ campaignId: campaign.campaignId, campaignName: campaign.campaignName, operationStatus: "ENABLE",displayOnly:true,displaySource:"overview",
     dailyBudgetMinor: campaign.dailyBudgetMinor, targetRoi: campaign.targetRoi, spendMinor: campaign.spendMinor, gmvMinor: null,
     viewerBoostBudgetMinor: campaign.viewerBoostBudgetMinor,
     roi: null, activityToday: (campaign.spendMinor ?? 0) > 0,
     scheduleStartAt: campaign.scheduleStartAt, scheduleEndAt: campaign.scheduleEndAt }];
+}
+
+export function campaignDisplayBinding(client:AutomationClient,userId:number,now:number) {
+  return JSON.stringify([userId,client.clientId,client.advertiserId,client.tiktokAccountId,bangkokDay(now)]);
+}
+
+/** Read-only fallbacks never become an editor, lifecycle or Auto-selection candidate. */
+export function mergeCampaignDisplay({client,userId,now,current,previous,readFailed=false}: {
+  client:AutomationClient;userId:number;now:number;current?:ScopedSnapshot;previous?:ScopedSnapshot;readFailed?:boolean;
+}) {
+  const binding=campaignDisplayBinding(client,userId,now);
+  const accept=(value:ScopedSnapshot|undefined)=>value?.binding===binding?campaignsTodayForClient(value.data,client,now):null;
+  const snapshot=accept(current),prior=accept(previous);
+  const readOnlyCampaigns=snapshot?.readOnlyCampaigns??[];
+  const foreignIds=new Set(readOnlyCampaigns.map(row=>row.campaignId));
+  const own=(snapshot?.campaigns??[]).filter(row=>!foreignIds.has(row.campaignId));
+  const writableRows:Row[]=!readFailed?own:[];
+  const rows:Row[]=own.map(row=>readFailed?{...row,displayOnly:true,displaySource:"previous"}:row);
+  const incomplete=readFailed||!snapshot||snapshot.coverage==="partial";
+  if(incomplete){
+    const ids=new Set(rows.map(row=>row.campaignId));
+    for(const row of prior?.campaigns??[])if(!ids.has(row.campaignId)&&!foreignIds.has(row.campaignId)){
+      rows.push({...row,displayOnly:true,displaySource:"previous"});ids.add(row.campaignId);
+    }
+    for(const row of overviewFallback(client,now))if(!ids.has(row.campaignId)&&!foreignIds.has(row.campaignId)){rows.push(row);ids.add(row.campaignId);}
+  }
+  return {rows,writableRows,snapshot,coverage:snapshot&&!readFailed?snapshot.coverage:rows.length?"partial":"unavailable",
+    readOnlyCampaigns};
 }
 
 export function endedTodayRow(row: Row, now: number) {
@@ -53,7 +85,7 @@ export function endedTodayRow(row: Row, now: number) {
 }
 
 export function allowedLifecycleIntent(row: Row, clientId: string, hasEnabled: boolean, now: number) {
-  if (clientId !== PILOT_BUDGET_CLIENT_ID || !numericCampaign.test(row.campaignId) || row.operationStatus === "DELETE" ||
+  if (row.displayOnly || clientId !== PILOT_BUDGET_CLIENT_ID || !numericCampaign.test(row.campaignId) || row.operationStatus === "DELETE" ||
       (row.scheduleEndAt != null && Date.parse(row.scheduleEndAt) <= now)) return null;
   if (row.operationStatus === "ENABLE") return "PAUSE";
   return hasEnabled ? null : "RESUME";
@@ -61,8 +93,8 @@ export function allowedLifecycleIntent(row: Row, clientId: string, hasEnabled: b
 
 export function visibleCampaignBreakdown(rows: readonly Row[], now: number) {
   // Keep an enabled campaign available to manage even if it has not spent yet.
-  // For closed/ended rows only include verified positive cost for this report day.
-  return rows.filter((row) => !endedTodayRow(row, now) || (row.spendMinor ?? 0) > 0)
+  // Verified activity may exist before Cost arrives. It is never replaced by a fabricated zero.
+  return rows.filter((row) => !endedTodayRow(row, now) || (row.spendMinor ?? 0) > 0 || row.activityToday)
     .sort((a, b) => Number(endedTodayRow(a, now)) - Number(endedTodayRow(b, now)) ||
       (b.spendMinor ?? -1) - (a.spendMinor ?? -1) || a.campaignId.localeCompare(b.campaignId));
 }
@@ -90,7 +122,7 @@ export function CreatorCampaignBreakdownRows({ layout, rows, clientId, now, moni
   const hasEnabled = rows.some((row) => row.operationStatus === "ENABLE");
   return <CreatorCampaignAlignedRows layout={layout} rows={visibleCampaignBreakdown(rows, now)} now={now} renderIdentity={(row) => (
     <div data-campaign-identity className="flex min-w-0 items-center gap-0.5 whitespace-nowrap sm:gap-1">
-      {!monitoringOnly && <CampaignToggle row={row} action={allowedLifecycleIntent(row, clientId, hasEnabled, now)} now={now} onLifecycle={onLifecycle} />}
+      {!monitoringOnly && !row.displayOnly && <CampaignToggle row={row} action={allowedLifecycleIntent(row, clientId, hasEnabled, now)} now={now} onLifecycle={onLifecycle} />}
       <span className="min-w-0 truncate text-[11px] font-semibold leading-tight" title={row.campaignName}>{row.campaignName}</span>
       <Popover>
         <PopoverTrigger asChild>
@@ -105,7 +137,8 @@ export function CreatorCampaignBreakdownRows({ layout, rows, clientId, now, moni
           <p className="text-muted-foreground">Campaign ID <span className="select-all break-all font-mono text-foreground">{row.campaignId}</span></p>
         </PopoverContent>
       </Popover>
-      {!monitoringOnly && <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-primary" aria-label={`แก้ไข ${row.campaignName}`} title="แก้ไขแคมเปญ" onClick={(event) => onEdit(row, event.currentTarget)}>
+      {row.displayOnly && <span className="shrink-0 rounded bg-muted px-1 text-[9px] font-normal text-muted-foreground">อ่านอย่างเดียว · {row.displaySource==="previous"?"รอบก่อน":"ภาพรวม"}</span>}
+      {!monitoringOnly && !row.displayOnly && <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-primary" aria-label={`แก้ไข ${row.campaignName}`} title="แก้ไขแคมเปญ" onClick={(event) => onEdit(row, event.currentTarget)}>
         <Pencil className="size-3.5" aria-hidden />
       </Button>}
     </div>
@@ -216,6 +249,7 @@ function Back({ onBack }: { onBack: () => void }) {
 export function CreatorAccountCampaigns({ layout, client, userId, now, onSync, onRefreshCampaign }: DialogProps) {
   const [screen, setScreen] = useState<Screen | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
+  const previous=useRef<ScopedSnapshot>();
   const date = bangkokDay(now);
   const report = useQuery({
     queryKey: ["automation", "campaigns-today", userId, client.clientId, client.advertiserId, client.tiktokAccountId, date],
@@ -224,24 +258,27 @@ export function CreatorAccountCampaigns({ layout, client, userId, now, onSync, o
     refetchInterval: ({ state }) => state.error instanceof ApiError && [401, 403, 404].includes(state.error.status ?? 0) ? false : 60_000,
   });
   const denied = report.error instanceof ApiError && [401, 403, 404].includes(report.error.status ?? 0);
-  const snapshot = campaignsTodayForClient(!denied ? report.data : undefined, client, Math.max(now, report.dataUpdatedAt));
-  const coverage = snapshot ? report.isError ? "partial" : snapshot.coverage : "unavailable";
-  const rows = snapshot?.campaigns ?? overviewFallback(client, now);
+  const at=Math.max(now,report.dataUpdatedAt),binding=campaignDisplayBinding(client,userId,at);
+  const display=mergeCampaignDisplay({client,userId,now:at,current:!denied&&report.data?{binding,data:report.data}:undefined,
+    previous:!denied?previous.current:undefined,readFailed:report.isError});
+  const {rows,writableRows,coverage,readOnlyCampaigns,snapshot}=display;
+  if(report.isSuccess&&snapshot&&(snapshot.coverage==="complete"||!previous.current||previous.current.binding!==binding))previous.current={binding,data:snapshot};
   const visible = visibleCampaignBreakdown(rows, now);
-  const selected = screen?.type === "edit" ? rows.find((row) => row.campaignId === screen.id) : undefined;
-  const enabled = rows.filter((row) => !endedTodayRow(row, now));
+  const selected = screen?.type === "edit" ? writableRows.find((row) => row.campaignId === screen.id) : undefined;
+  const enabled = writableRows.filter((row) => !endedTodayRow(row, now));
   const current = enabled.length === 1 ? enabled[0]! : null;
   const accountName = client.tiktokUsername ? `@${client.tiktokUsername}` : client.displayName;
   const monitoringOnly = isMonitoringOnlyCreator(client);
   function open(next: Screen, source: HTMLElement) {
     if (monitoringOnly) return;
+    if(next.type==="edit"&&!writableRows.some(row=>row.campaignId===next.id))return;
+    if(next.type==="lifecycle"&&next.row.displayOnly)return;
     trigger.current = source;
     setScreen(next);
   }
   const close = () => setScreen(null);
   function refresh() {
     onRefreshCampaign();
-    void report.refetch();
   }
 
   return <>
@@ -249,7 +286,7 @@ export function CreatorAccountCampaigns({ layout, client, userId, now, onSync, o
       <section aria-label={`แคมเปญของ ${accountName}`} className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1">
         <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0">
           <h3 className="whitespace-nowrap text-xs font-semibold">แคมเปญวันนี้</h3>
-          <span className="whitespace-nowrap text-[11px] text-muted-foreground" title="รวมรายการเปิดอยู่และรายการที่มี Cost">{visible.length} รายการ</span>
+          <span className="whitespace-nowrap text-[11px] text-muted-foreground" title="รวมรายการเปิดอยู่และรายการที่มีกิจกรรมวันนี้">{visible.length} รายการ</span>
           <time dateTime={date} className="hidden whitespace-nowrap text-[10px] text-muted-foreground sm:inline">· {date}</time>
         </div>
         <div className="flex min-w-0 max-w-full flex-wrap items-start gap-1.5">
@@ -265,15 +302,25 @@ export function CreatorAccountCampaigns({ layout, client, userId, now, onSync, o
         </div>
       </section>
     </CreatorOverviewExpansionRow>
+    {client.campaignReviewRequired&&<CreatorOverviewExpansionRow layout={layout}><p role="status" className="text-xs text-warning">พบหลายแคมเปญ ให้ดูรายการรายแคมเปญด้านล่าง · ระบบไม่เลือกแคมเปญสำหรับ Auto เอง</p></CreatorOverviewExpansionRow>}
     {visible.length ? <CreatorCampaignBreakdownRows layout={layout} rows={rows} clientId={client.clientId} now={now} monitoringOnly={monitoringOnly}
       onEdit={(row, source) => open({ type: "edit", id: row.campaignId }, source)}
       onLifecycle={(row, action, source) => open({ type: "lifecycle", row, action }, source)} /> : <CreatorOverviewExpansionRow layout={layout}><p className="text-xs text-muted-foreground">
-      {report.isFetching ? "กำลังอ่านแคมเปญ…" : coverage === "complete" ? "ไม่พบแคมเปญเปิดอยู่หรือมี Cost วันนี้" : "ยังอ่านรายการแคมเปญของวันนี้ไม่ครบ"}
+      {report.isFetching ? "กำลังอ่านแคมเปญ…" : coverage === "complete" ? "ไม่พบแคมเปญเปิดอยู่หรือมีกิจกรรมวันนี้" : "ยังอ่านรายการแคมเปญของวันนี้ไม่ครบ"}
     </p></CreatorOverviewExpansionRow>}
+    {readOnlyCampaigns.length>0&&<CreatorOverviewExpansionRow layout={layout}>
+      <section aria-label="แคมเปญ Creator ช่องอื่นใน Ad Account นี้" className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+        <h4 className="text-xs font-semibold">Creator ช่องอื่นใน Ad Account นี้ · อ่านอย่างเดียว</h4>
+        <p className="text-[11px] text-muted-foreground">ไม่ใช่ช่อง Creator ที่ผูกไว้ · ไม่รวมในยอดของช่องนี้ และไม่มีสิทธิ์แก้งบหรือเปิด Auto จากรายการนี้</p>
+        <ul className="space-y-1 text-xs">{readOnlyCampaigns.map(row=><li key={row.campaignId} className="break-words">
+          <span className="font-medium">{row.campaignName}</span> · <span className="select-all font-mono">{row.campaignId}</span> · {row.operationStatus==="ENABLE"?"เปิดสวิตช์":row.operationStatus==="DISABLE"?"ปิดสวิตช์":"ลบแล้ว"}
+        </li>)}</ul>
+      </section>
+    </CreatorOverviewExpansionRow>}
     <CreatorOverviewExpansionRow layout={layout}>
       <div className="space-y-1">
         <p className="text-[10px] leading-snug text-muted-foreground">
-          {coverage === "complete" ? "รายงานรายแคมเปญ · เวลาไทย · ตัวเลขอาจมาช้า" : "ข้อมูลรายแคมเปญอาจยังไม่ครบ"}
+          {coverage === "complete" ? "รายงานรายแคมเปญ · เวลาไทย · ตัวเลขอาจมาช้า" : "ข้อมูลรายแคมเปญอาจยังไม่ครบ · รายการจากภาพรวมหรือรอบก่อนอ่านอย่างเดียว"}
           {monitoringOnly ? " · ติดตามเท่านั้น" : client.clientId !== PILOT_BUDGET_CLIENT_ID ? " · สวิตช์เปิด–ปิดแคมเปญยังใช้ไม่ได้ในบัญชีนี้" : enabled.length ? " · หากจะเปิดรายการเดิม ต้องปิดแคมเปญที่เปิดอยู่ก่อน" : ""}
           {visible.some((row) => row.viewerBoostBudgetMinor == null) && <> · Viewer Boost ที่เป็น — ยังไม่มีข้อมูลยืนยัน <a className="underline underline-offset-2" href={viewerBoostHelp} target="_blank" rel="noopener noreferrer">ดูวิธีตั้งใน TikTok</a></>}
         </p>
