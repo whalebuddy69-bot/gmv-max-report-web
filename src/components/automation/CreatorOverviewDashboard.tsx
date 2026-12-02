@@ -3,7 +3,7 @@ import { useQueries, useQuery, type UseQueryOptions } from "@tanstack/react-quer
 import { Activity, ChevronDown, History, Users } from "lucide-react";
 import { fetchAutomationPerformance, isMonitoringOnlyCreator, PILOT_BUDGET_CLIENT_ID, type AutomationClient, type AutomationOverview, type AutomationPerformance } from "@/api/automation";
 import type { AutomationCreatorEnrollment } from "@/api/automationLiveDiscovery";
-import { fetchAdditionalBudgetCapStatus, fetchBudgetAutoOverviewStatus, fetchBudgetStatus, isBudgetCapClientId, type BudgetCapClientId } from "@/api/automationBudget";
+import { fetchAdditionalBudgetCapStatus, fetchBudgetAutoOverviewStatus, fetchBudgetStatus, isBudgetCapClientId, type BudgetCapClientId, type BudgetCapStatus } from "@/api/automationBudget";
 import { ApiError } from "@/api/client";
 import { CreatorHistoricalPerformance } from "@/components/automation/CreatorHistoricalPerformance";
 import { CreatorAccountCampaigns } from "@/components/automation/CreatorCampaignDialog";
@@ -13,6 +13,7 @@ import { LiveCampaignDiscovery } from "@/components/automation/LiveCampaignDisco
 import { EmptyState } from "@/components/shared/StateViews";
 import { Button } from "@/components/ui/button";
 import { creatorRowPerformance, isFreshAutomationClient } from "@/lib/automation";
+import { budgetReadPollInterval, scopedBudgetDisplayRead } from "@/lib/automationBudgetRead";
 import { buildCreatorOverviewRow, selectedCreators, summarizeCreatorOverview, toggleCreatorSelection, type CreatorOverviewRow, type CreatorOverviewTotals, type CreatorSelection } from "@/lib/creatorOverview";
 
 const metricFormat = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
@@ -110,22 +111,28 @@ function OverviewPane({ clients, userId, now, onSync, onRefreshCampaign }: {
     queryKey: ["automation", clientId === PILOT_BUDGET_CLIENT_ID ? "budget-status" : "cap-status", userId, clientId],
     queryFn: ({ signal }: { signal: AbortSignal }) => clientId === PILOT_BUDGET_CLIENT_ID ? fetchBudgetStatus(signal, clientId) : fetchAdditionalBudgetCapStatus(clientId, signal),
     retry: false as const,
+    retryOnMount: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false as const,
-    refetchInterval: (query: { state: { error: unknown } }) => automationAccessDenied(query.state.error) ? false as const : 60_000,
+    refetchOnReconnect: (query: { state: { error: unknown } }) => !query.state.error,
+    refetchInterval: (query: { state: { error: unknown } }) => budgetReadPollInterval(query.state.error),
   })) });
   const autos = useQueries({ queries: budgetClients.map(({ clientId }) => ({
     queryKey: ["automation", "budget-auto-overview", userId, clientId],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchBudgetAutoOverviewStatus(clientId, signal),
     retry: false as const,
+    retryOnMount: false,
     staleTime: 30_000,
     refetchOnWindowFocus: false as const,
-    refetchInterval: (query: { state: { error: unknown } }) => automationAccessDenied(query.state.error) ? false as const : 60_000,
+    refetchOnReconnect: (query: { state: { error: unknown } }) => !query.state.error,
+    refetchInterval: (query: { state: { error: unknown } }) => budgetReadPollInterval(query.state.error),
   })) });
-  const policies = new Map<string, { cap?: (typeof caps)[number]["data"]; auto?: (typeof autos)[number]["data"] }>(budgetClients.map(({ clientId }, index) => [clientId, {
-    cap: caps[index]?.isSuccess ? caps[index].data : undefined,
-    auto: autos[index]?.isSuccess ? autos[index].data : undefined,
-  }]));
+  const statusTime = Date.now();
+  const policies = new Map(budgetClients.map(({ clientId }, index) => {
+    const cap = scopedBudgetDisplayRead<BudgetCapStatus>(caps[index], clientId, statusTime);
+    const auto = scopedBudgetDisplayRead(autos[index], clientId, statusTime);
+    return [String(clientId), { cap: cap.data, auto: auto.data, capReadIssue: cap.issue, autoReadIssue: auto.issue }] as const;
+  }));
   const rows = clients.map((client, index) => {
     const result = performance[index];
     return buildCreatorOverviewRow(client, {

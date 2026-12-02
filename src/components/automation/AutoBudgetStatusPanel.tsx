@@ -8,12 +8,12 @@ import { armBudgetAuto, armBudgetAutoContinuous, fetchBudgetAutoOverviewStatus, 
   LIVE_WAITING_FOR_SPEND, MYUSHOP_CAP_CLIENT_ID, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE,
   type BudgetAutoArmInput, type BudgetAutoSpendTrendArmInput, type BudgetAutoVerifiedContinuousArmInput, type BudgetAutoVerifiedRoomSpendTrendArmInput, type BudgetAutoStatus,
   type BudgetCapClientId } from "@/api/automationBudget";
-import { ApiError } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BANGKOK, bangkokDay } from "@/lib/automation";
 import { formatBudgetBaht, isPersistentAutoSession, persistentAutoHoldReason, persistentAutoHoldText } from "@/lib/automationBudget";
+import { BUDGET_READ_BACKOFF_MS, budgetReadAccessDenied, budgetReadLastTime, budgetReadPollInterval, budgetReadRateLimited, scopedBudgetDisplayRead } from "@/lib/automationBudgetRead";
 
 const time = new Intl.DateTimeFormat("th-TH", { timeZone: BANGKOK, dateStyle: "medium", timeStyle: "short" });
 const liveTime = new Intl.DateTimeFormat("th-TH", { timeZone: BANGKOK, calendar: "gregory", dateStyle: "medium", timeStyle: "medium" });
@@ -164,10 +164,6 @@ function liveStartTime(value: string | undefined) {
   return value && Number.isFinite(Date.parse(value)) ? `เริ่ม LIVE จริง ${liveTime.format(new Date(value))} (เวลาไทย)` : null;
 }
 
-function statusUnavailable(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404);
-}
-
 function Value({ label, value }: { label: string; value: number | null }) {
   return <div className="min-w-0">
     <dt className="text-muted-foreground">{label}</dt>
@@ -175,8 +171,8 @@ function Value({ label, value }: { label: string; value: number | null }) {
   </div>;
 }
 
-function RefreshAutoStatus({ refresh, refreshing }: { refresh: () => Promise<unknown>; refreshing: boolean }) {
-  return <Button type="button" variant="ghost" size="sm" className="min-h-10" disabled={refreshing} onClick={() => void refresh()}>
+function RefreshAutoStatus({ refresh, refreshing, coolingDown = false }: { refresh: () => Promise<unknown>; refreshing: boolean; coolingDown?: boolean }) {
+  return <Button type="button" variant="ghost" size="sm" className="min-h-10" disabled={refreshing || coolingDown} onClick={() => void refresh()}>
     {refreshing ? "กำลังอ่านสถานะ Auto…" : "ตรวจสถานะ Auto ล่าสุด"}
   </Button>;
 }
@@ -189,11 +185,31 @@ function currentPreview(data: BudgetAutoStatus, campaignId: string | null, now: 
 }
 
 /** Account settings may resolve only a missing campaign from fresh, scoped detailed evidence. */
-export function resolveAutoPanelCampaign(data: BudgetAutoStatus | null, clientId: BudgetCapClientId,
-  campaignId: string | null, now: number, resolveCampaignFromStatus = false): string | null {
+function resolveAutoCampaign(data: BudgetAutoStatus | null, clientId: BudgetCapClientId,
+  campaignId: string | null, now: number, resolveCampaignFromStatus: boolean, maxAge: number): string | null {
   if (!resolveCampaignFromStatus || campaignId !== null) return campaignId;
   if (data?.clientId !== clientId || !data.preview || !isNumericId(data.preview.campaignId)) return null;
-  return currentPreview(data,data.preview.campaignId,now,45_000)?.campaignId ?? null;
+  return currentPreview(data,data.preview.campaignId,now,maxAge)?.campaignId ?? null;
+}
+
+export function resolveAutoPanelCampaign(data: BudgetAutoStatus | null, clientId: BudgetCapClientId,
+  campaignId: string | null, now: number, resolveCampaignFromStatus = false): string | null {
+  return resolveAutoCampaign(data, clientId, campaignId, now, resolveCampaignFromStatus, 45_000);
+}
+
+function LastAutoStatus({ data, readAt }: { data: BudgetAutoStatus; readAt: number }) {
+  const session = data.continuousSession;
+  const hold = persistentAutoHoldReason(data);
+  const label = data.overviewState === "blocked" || session?.status === "BLOCKED" ? "พักการเพิ่มงบ"
+    : hold ? `เปิดอยู่ · พัก: ${hold}`
+      : data.overviewState === "pending" || session?.status === "SENDING" ? "กำลังตรวจสอบ"
+        : sessionIsWaitingForLive(data) ? waitingSessionLabel(data)
+          : data.overviewState === "on" || session?.status === "ARMED" || data.grant?.status === "ARMED" ? "เปิด"
+            : data.overviewState === "off" || session?.status === "STOPPED" || data.canArm === true ? "ปิด" : null;
+  if (!label) return null;
+  return <p className="mt-2 text-xs text-muted-foreground" data-auto-last-read>
+    สถานะล่าสุดที่อ่านได้: {label} · {budgetReadLastTime(readAt)} · อ่านอย่างเดียว (ไม่ใช่สถานะปัจจุบัน)
+  </p>;
 }
 
 function compactArmReadiness(data: BudgetAutoStatus, campaignId: string | null, now: number, blockAutoStart: boolean) {
@@ -571,16 +587,25 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
     queryKey: readCompactSummary ? ["automation", "budget-auto-overview", userId, clientId] : ["automation", "budget-auto-status", userId, clientId, campaignId],
     queryFn: ({ signal }) => readCompactSummary ? fetchBudgetAutoOverviewStatus(clientId, signal) : fetchBudgetAutoStatus(clientId, signal),
     retry: false,
+    retryOnMount: false,
     gcTime: 0,
     staleTime: 30_000,
-    refetchInterval: (state) => statusUnavailable(state.state.error) ? false
-      : !readCompactSummary && (state.state.data?.canArm === true || state.state.data?.canStop === true) ? 20_000 : 60_000,
+    refetchOnWindowFocus: (state) => !state.state.error,
+    refetchOnReconnect: (state) => !state.state.error,
+    refetchInterval: (state) => budgetReadPollInterval(state.state.error,
+      !readCompactSummary && (state.state.data?.canArm === true || state.state.data?.canStop === true)),
     refetchIntervalInBackground: false,
   });
-  if (!compact && !resolveCampaignFromStatus && statusUnavailable(query.error)) return null;
-  const data = query.isSuccess && (!resolveCampaignFromStatus || query.data.clientId === clientId) ? query.data : null;
-  const effectiveCampaignId = resolveAutoPanelCampaign(data,clientId,campaignId,Date.now(),resolveCampaignFromStatus);
-  const pendingText = query.isPending ? "กำลังตรวจสถานะ Auto…" : "ยังอ่านสถานะ Auto ไม่ได้";
+  const now = Date.now();
+  const data = query.isSuccess && query.data.clientId === clientId ? query.data : null;
+  const cached = scopedBudgetDisplayRead(query, clientId, now);
+  const lastReadAt = cached.issue?.lastReadAt;
+  const lastStatus = cached.data && lastReadAt != null ? <LastAutoStatus data={cached.data} readAt={lastReadAt} /> : null;
+  const coolingDown = budgetReadRateLimited(query.error) && now - query.errorUpdatedAt < BUDGET_READ_BACKOFF_MS;
+  const refresh = <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} coolingDown={coolingDown} />;
+  const effectiveCampaignId = resolveAutoPanelCampaign(data,clientId,campaignId,now,resolveCampaignFromStatus);
+  const displayCampaignId = resolveAutoCampaign(data,clientId,campaignId,now,resolveCampaignFromStatus,180_000);
+  const pendingText = query.isPending ? "กำลังตรวจสถานะ Auto…" : `ยังอ่านสถานะ Auto ไม่ได้${cached.issue ? ` · ${cached.issue.message}` : ""}`;
   const summarySession = readCompactSummary && query.isSuccess ? query.data.continuousSession : null;
   const toggleDetails = () => setShowDetails((open) => !open);
   const controls = data && <AutoBudgetControls key={`${userId}:${clientId}:${effectiveCampaignId ?? "none"}`} data={data} clientId={clientId}
@@ -595,7 +620,8 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
   if (compact) return <section className={automationDisclosureFrame} aria-labelledby={titleId}>
     {controls || <AutomationDisclosureRow title="Auto budget increase" titleId={titleId} layout="compact-auto-row"
       status={<span role="status">{pendingText}</span>} controlsId={detailsId} expanded={showDetails} onToggle={toggleDetails} />}
-    {query.isError && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}
+    {lastStatus}
+    {query.isError && refresh}
     <AutomationDisclosureBody id={detailsId} expanded={showDetails} className="space-y-1.5 text-xs text-muted-foreground">
         <p>ใช้ถึง 80% → เพิ่มงบ 20% เมื่อผ่านเพดานและเงื่อนไขความปลอดภัย</p>
         <p>ยอดใช้จากรายงานอาจล่าช้า และไม่ได้ยืนยันว่ากำลังไลฟ์อยู่</p>
@@ -606,7 +632,7 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
             ? <>{query.isSuccess && sessionIsWaitingForLive(query.data) && <p>{summarySession.autoDetectLive === true ? autoDetectLiveRule : legacyLiveWaitGuidance}</p>}
               <p>{legacyRoomGuidance}</p></>
             : <p>เปิด Auto ได้จากหน้าแก้ไขของแคมเปญที่เปิดอยู่และยังไม่หมดเวลา เปิดรอก่อนเริ่ม LIVE ได้</p>
-          : query.isSuccess && <AutoBudgetStatusBody data={query.data} campaignId={campaignId} now={Date.now()} />}
+          : data && <AutoBudgetStatusBody data={data} campaignId={displayCampaignId} now={now} />}
         {extraDetails}
     </AutomationDisclosureBody>
   </section>;
@@ -617,12 +643,13 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
     <p className="mt-1 text-xs text-muted-foreground">ยอดใช้จากรายงาน TikTok อาจล่าช้า และการอ่านรายงานสำเร็จไม่ยืนยันว่ากำลังไลฟ์อยู่</p>
     {data
       ? <>
-        <AutoBudgetStatusBody data={data} campaignId={effectiveCampaignId} now={Date.now()} />
+        <AutoBudgetStatusBody data={data} campaignId={displayCampaignId} now={now} />
         {controls}
-        {resolveCampaignFromStatus && effectiveCampaignId === null && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}
+        {resolveCampaignFromStatus && effectiveCampaignId === null && refresh}
       </>
       : <><p role="status" className="mt-2 text-xs text-muted-foreground">{pendingText}</p>
-        {(query.isError || (resolveCampaignFromStatus && !query.isPending)) && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}</>}
-    {resolveCampaignFromStatus && clientId === MYUSHOP_CAP_CLIENT_ID && <MyushopBudgetRecovery userId={userId} />}
+        {lastStatus}
+        {(query.isError || (resolveCampaignFromStatus && !query.isPending)) && refresh}</>}
+    {resolveCampaignFromStatus && clientId === MYUSHOP_CAP_CLIENT_ID && !budgetReadAccessDenied(query.error) && <MyushopBudgetRecovery userId={userId} />}
   </section>;
 }

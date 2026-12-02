@@ -4,6 +4,7 @@ import type { AutomationCampaignToday } from "@/api/automationCampaignsToday";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BANGKOK } from "@/lib/automation";
+import { budgetReadLastTime, type BudgetReadIssue } from "@/lib/automationBudgetRead";
 import type { CreatorOverviewRow } from "@/lib/creatorOverview";
 import { formatValue } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -123,6 +124,15 @@ function NumericCell({ column, value }: { column: Extract<OptionalColumn, { form
   return formatValue(value, "integer");
 }
 
+function BudgetReadCell({ issue, hasValue, children }: { issue: BudgetReadIssue; hasValue: boolean; children: ReactNode }) {
+  const last = hasValue ? issue.lastReadAt : null;
+  const title = last !== null ? `${issue.message} · อ่านล่าสุด ${budgetReadLastTime(last)} · ไม่ใช่สถานะปัจจุบัน` : issue.message;
+  return <div className="min-w-0" title={title} aria-label={title}>
+    {last !== null && children}
+    <span className="block text-[10px] leading-4 text-muted-foreground">{last !== null ? "ล่าสุด · อ่านอย่างเดียว" : issue.label}</span>
+  </div>;
+}
+
 function Cell({ column, row }: { column: Column; row: CreatorOverviewRow }) {
   if (column.id === "status") {
     const label = row.active === true ? "Live" : row.active === false ? "Off" : "—";
@@ -131,9 +141,14 @@ function Cell({ column, row }: { column: Column; row: CreatorOverviewRow }) {
   }
   if (column.id === "scheduleTime") return <Schedule schedule={row.scheduleTime} />;
   if (column.id === "autoBudget") {
-    if (row.autoBudget === null) return <NoValue />;
-    const { label, variant } = autoStates[row.autoBudget];
-    return <Badge className={badgeClass} variant={variant}>{label}</Badge>;
+    const state = row.autoBudget === null ? null : autoStates[row.autoBudget];
+    const label = state ? <Badge className={badgeClass} variant={state.variant} title={row.autoHoldReason}>{state.label}</Badge> : <NoValue />;
+    return row.autoReadIssue ? <BudgetReadCell issue={row.autoReadIssue} hasValue={state !== null}>{label}</BudgetReadCell> : label;
+  }
+  if (column.id === "maxBudgetMinor" && row.capReadIssue) {
+    return <BudgetReadCell issue={row.capReadIssue} hasValue={row.maxBudgetMinor !== null}>
+      <NumericCell column={column} value={row.maxBudgetMinor} />
+    </BudgetReadCell>;
   }
   return <NumericCell column={column} value={row[column.id]} />;
 }

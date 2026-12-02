@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PILOT_BUDGET_CLIENT_ID } from "@/api/automation";
 import { fetchAdditionalBudgetCapStatus, fetchBudgetStatus, type BudgetCapClientId, type BudgetCapStatus } from "@/api/automationBudget";
-import { ApiError } from "@/api/client";
+import { budgetReadPollInterval } from "@/lib/automationBudgetRead";
 import { BudgetCapEditor } from "./BudgetCapEditor";
 
 /** This is a Creator-level control, independent of a selected campaign or campaign sync. */
@@ -20,9 +20,11 @@ export function CreatorAccountCeiling({ clientId, userId, displayName, variant =
       ? fetchBudgetStatus(signal, clientId)
       : fetchAdditionalBudgetCapStatus(clientId, signal),
     retry: false,
+    retryOnMount: false,
     staleTime: 20_000,
-    refetchOnWindowFocus: true,
-    refetchInterval: ({ state }) => state.error instanceof ApiError && [401, 403, 404].includes(state.error.status ?? 0) ? false : 25_000,
+    refetchOnWindowFocus: ({ state }) => !state.error,
+    refetchOnReconnect: ({ state }) => !state.error,
+    refetchInterval: ({ state }) => state.error ? budgetReadPollInterval(state.error) : 25_000,
   });
   return <BudgetCapEditor key={`${userId}:${clientId}`} active clientId={clientId} displayName={displayName}
     status={query.isSuccess ? query.data : null} loading={query.isPending} variant={variant}

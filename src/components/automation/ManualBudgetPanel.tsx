@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BANGKOK, isFreshAutomationClient } from "@/lib/automation";
 import { budgetResultMatches, canConfirmBudget, canPrepareBudget, formatBudgetBaht as money, freshBudgetCap, isTerminalBudgetResult, parseBudgetBaht, preparationMatchesRequest, validDirection, type BudgetDirection } from "@/lib/automationBudget";
+import { budgetReadPollInterval } from "@/lib/automationBudgetRead";
 import { AdditionalBudgetCapPanel, BudgetCapEditor, CampaignAmountField } from "./BudgetCapEditor";
 
 const time = new Intl.DateTimeFormat("th-TH", { timeZone: BANGKOK, timeStyle: "medium" });
@@ -143,9 +144,11 @@ export function ManualBudgetPanel({ userId, clients, onRefreshCampaign, active =
     enabled: active || compact,
     gcTime: 0,
     retry: false,
+    retryOnMount: false,
     staleTime: 0,
-    refetchOnWindowFocus: true,
-    refetchInterval: (state) => !active || denied(state.state.error) ? false : 20_000,
+    refetchOnWindowFocus: ({ state }) => !state.error,
+    refetchOnReconnect: ({ state }) => !state.error,
+    refetchInterval: ({ state }) => active ? budgetReadPollInterval(state.error, true) : false,
   });
   const status = query.isSuccess ? query.data : null;
   const client = clients.find((value) => value.clientId === clientId) ?? null;

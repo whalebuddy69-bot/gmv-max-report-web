@@ -89,10 +89,9 @@ describe("account settings Auto evidence",()=>{
     expect(html).toContain("Auto Budget Increase");expect(html).toContain("ยังอ่านสถานะ Auto ไม่ได้");
     expect(html).toContain("ตรวจสถานะ Auto ล่าสุด");expect(html).not.toContain("ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง");queries.clear();
   });
-  it("shows a scoped Srihiw campaign change with Stop only, never an automatic rollover", () => {
+  it.each([SRIHIW_CAP_CLIENT_ID, ASHOP_CAP_CLIENT_ID] as const)("shows a scoped %s campaign change with Stop only, never an automatic rollover", (clientId) => {
     vi.spyOn(Date, "now").mockReturnValue(now);
-    const clientId = SRIHIW_CAP_CLIENT_ID;
-    const campaignChange = { previousCampaignId: "1882915248523297", currentCampaignId: "1883209196419249" };
+    const campaignChange = { previousCampaignId: "1880000000000001", currentCampaignId: "1880000000000002" };
     const switched = budgetAutoStatusSchema.parse({
       ...continuous, clientId, evidenceMode: VERIFIED_ROOM_SPEND_TREND, blockers: ["CAMPAIGN_CHANGED"],
       canArm: false, canStop: true, preview: null, campaignChange,
@@ -112,11 +111,54 @@ describe("account settings Auto evidence",()=>{
     expect(post).not.toHaveBeenCalled();
     queries.clear();
 
-    for (const invalid of [{ ...switched, canArm: true }, { ...switched, clientId: MYUSHOP_CAP_CLIENT_ID },
+    for (const invalid of [{ ...switched, canArm: true }, { ...switched, clientId: "not-configured" },
       { ...switched, blockers: [] }, { ...switched, campaignChange: { ...campaignChange, currentCampaignId: campaignChange.previousCampaignId } },
       { ...switched, campaignChange: { ...campaignChange, currentCampaignId: "not-numeric" } }]) {
       expect(budgetAutoStatusSchema.safeParse(invalid).success).toBe(false);
     }
+  });
+  it.each([
+    [429, "มีคำขอตรวจสถานะพร้อมกันมากเกินไป", true],
+    [503, "ติดต่อบริการตรวจสถานะไม่ได้ชั่วคราว", true],
+    [401, "กรุณาเข้าสู่ระบบอีกครั้ง", false],
+    [403, "บัญชีนี้ไม่ได้รับสิทธิ์ตรวจสถานะ", false],
+    [404, "บริการสำหรับบัญชีนี้ยังไม่พร้อม", false],
+  ])("keeps only a read-only latest known state on eligible HTTP %s failures", (code, message, keep) => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const queries = new QueryClient(), key = ["automation", "budget-auto-status", 7, clientId, null];
+    const active = { ...ready, overviewState: "on", canArm: false, canStop: true,
+      blockers: ["CONTEXT_UNAVAILABLE"], continuousSession: {
+        sessionId, status: "ARMED", startedAt: observedAt, autoDetectLive: true, keepAutoAcrossRooms: true,
+      } } satisfies BudgetAutoStatus;
+    queries.setQueryData(key, active, { updatedAt: now - 5_000 });
+    const query = queries.getQueryCache().find({ queryKey: key })!;
+    query.setState({ status: "error", errorUpdatedAt: now, error: new ApiError("test", { code: "HTTP_ERROR", status: code }), fetchStatus: "idle" });
+    const post = vi.spyOn(http, "post");
+    for (const variant of ["panel", "campaign-form"] as const) {
+      const html = renderToStaticMarkup(<QueryClientProvider client={queries}>
+        <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={null} resolveCampaignFromStatus variant={variant} />
+      </QueryClientProvider>);
+      expect(html).toContain(message);
+      expect(html.includes("อ่านอย่างเดียว (ไม่ใช่สถานะปัจจุบัน)")).toBe(keep);
+      if (keep) expect(html).toContain("เปิดอยู่ · พัก: ยังอ่านข้อมูลแคมเปญหรือเพดานไม่ครบ");
+      expect(html).not.toMatch(/หยุด Auto ต่อเนื่อง|ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง|role="switch"|฿8,000/);
+      if (code === 429) expect(html).toMatch(/<button[^>]*disabled=""[^>]*>ตรวจสถานะ Auto ล่าสุด<\/button>/);
+    }
+    expect(post).not.toHaveBeenCalled();
+    queries.clear();
+  });
+  it("displays a recent informational preview after its 45-second write review expires", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now + 55_000);
+    const queries = new QueryClient();
+    queries.setQueryData(["automation", "budget-auto-status", 7, clientId, null], ready);
+    const html = renderToStaticMarkup(<QueryClientProvider client={queries}>
+      <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={null} resolveCampaignFromStatus />
+    </QueryClientProvider>);
+    expect(html).toContain("฿8,000.00");
+    expect(html).toContain("อ่านรายงาน");
+    expect(html).not.toContain("ตรวจเงื่อนไขก่อนเปิด Auto ต่อเนื่อง");
+    expect(html).toContain("ตรวจสถานะ Auto ล่าสุด");
+    queries.clear();
   });
   it("offers the lazy recovery entry only in the scoped Myushop account panel", () => {
     const queries = new QueryClient();

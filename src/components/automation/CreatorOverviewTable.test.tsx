@@ -70,6 +70,19 @@ describe("Creator overview sorting", () => {
 });
 
 describe("Creator overview table", () => {
+  it("marks the last read Auto hold and cap as read-only when the next read fails", () => {
+    const capReadIssue = { message: "ติดต่อบริการตรวจสถานะไม่ได้ชั่วคราว", label: "อ่านไม่สำเร็จ", lastReadAt: Date.parse("2026-11-08T07:00:00Z") };
+    const autoReadIssue = { ...capReadIssue, message: "มีคำขอตรวจสถานะพร้อมกันมากเกินไป", label: "เกินโควตารอบอ่าน" };
+    const html = renderToStaticMarkup(<CreatorOverviewTable rows={[
+      { ...base, maxBudgetMinor: 300_000, autoBudget: "persistent-paused", autoReadIssue, capReadIssue },
+      { ...base, clientId: "creator-2", autoReadIssue: { ...autoReadIssue, lastReadAt: null } },
+    ]} {...collapsed} />);
+    expect(html).toContain("เปิดอยู่ · พักการเพิ่มงบ");
+    expect(html).toContain("ไม่ใช่สถานะปัจจุบัน");
+    expect(html.match(/ล่าสุด · อ่านอย่างเดียว/g)).toHaveLength(2);
+    expect(html).toContain("เกินโควตารอบอ่าน");
+    expect(html).not.toContain('role="switch"');
+  });
   it("keeps account settings visible in the frozen identity column without expanding or showing optional columns", () => {
     const rows = [{ ...base, clientId: "allmars77", tiktokUsername: "allmars77" }, { ...base, clientId: "srihiw" }];
     const action = vi.fn((row: CreatorOverviewRow) => <button type="button" aria-label={`Auto / เพดาน ${row.clientId}`}>Auto / เพดาน</button>);

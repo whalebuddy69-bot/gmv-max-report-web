@@ -161,10 +161,10 @@ export const budgetAutoStatusSchema = z.object({
     "exhausted budget recovery requires LIVE detection authorization")
   .refine((value) => value.continuousSession?.keepAutoAcrossRooms !== true || value.continuousSession.autoDetectLive === true,
     "keeping Auto across rooms requires LIVE detection authorization")
-  .refine((value) => !value.campaignChange || (value.clientId === SRIHIW_CAP_CLIENT_ID && value.strategy === "continuous" &&
+  .refine((value) => !value.campaignChange || (supportsAutoWaitingForLive(value.clientId) && value.strategy === "continuous" &&
     value.campaignChange.previousCampaignId !== value.campaignChange.currentCampaignId &&
     value.blockers.includes("CAMPAIGN_CHANGED") && value.canArm !== true),
-    "changed campaign evidence must hold Srihiw Auto");
+    "changed campaign evidence must hold scoped Auto");
 
 const budgetAutoExactArmInputSchema = z.object({
   expectedCampaignId: tiktokNumericId,

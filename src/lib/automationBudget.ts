@@ -11,6 +11,7 @@ const bahtNumber = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
 
 export const persistentAutoHoldText = new Map([
   ["CAMPAIGN_NOT_VISIBLE", "ยังไม่พบแคมเปญเดิม"],
+  ["CAMPAIGN_CHANGED", "พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม"],
   ["CAMPAIGN_SETTINGS_CHANGED", "การตั้งค่าแคมเปญเปลี่ยนและยังยืนยันไม่ได้"],
   ["AUTO_BASELINE_REVIEW", "ยังยืนยันค่าตั้งต้นของรอบเดิมไม่ได้"],
   ["CAP_REACHED", "เพิ่มตามสูตรแล้วจะเกินเพดานงบ"],
@@ -25,6 +26,10 @@ export const persistentAutoHoldText = new Map([
   ["NATIVE_AUTO_CONFLICT", "พบว่า Auto Budget ของ TikTok เปิดอยู่หรือข้อมูลขัดกัน"],
   ["NATIVE_AUTO_UNVERIFIED", "ยังยืนยันไม่ได้ว่า Auto Budget ของ TikTok ปิดอยู่"],
   ["CONTEXT_UNAVAILABLE", "ยังอ่านข้อมูลแคมเปญหรือเพดานไม่ครบ"],
+  ["CONTEXT_UNVERIFIED", "ยังยืนยันข้อมูลงบหรือยอดใช้ไม่ครบ"],
+  ["POLICY_UNAVAILABLE", "ยังอ่านเพดานงบล่าสุดไม่ได้"],
+  ["LIVE_ROOM_REPORT_STALE", "ข้อมูลห้อง LIVE จาก TikTok ยังไม่เป็นปัจจุบัน"],
+  ["TARGET_BELOW_SPEND", "งบใหม่ตามสูตรยังไม่สูงกว่ายอดใช้ล่าสุด"],
   ["AUTO_DISABLED", "ระบบยังไม่เพิ่มงบ"],
 ]);
 

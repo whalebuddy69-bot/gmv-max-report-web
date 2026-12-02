@@ -2,6 +2,7 @@ import { isMonitoringOnlyCreator, type AutomationClient, type AutomationPerforma
 import { supportsAutoWaitingForLive, VERIFIED_ROOM_SPEND_TREND, type BudgetAutoStatus, type BudgetCapStatus } from "@/api/automationBudget";
 import { creatorRowPerformance, isFreshAutomationClient, totalForReturnedHours } from "@/lib/automation";
 import { isPersistentAutoSession, persistentAutoHoldReason } from "@/lib/automationBudget";
+import type { BudgetReadIssue } from "@/lib/automationBudgetRead";
 
 export type CreatorOverviewRow = {
   clientId: string;
@@ -14,6 +15,9 @@ export type CreatorOverviewRow = {
   campaignName: string | null;
   scheduleTime: { startAt: string; endAt: string | null } | null;
   autoBudget: "on" | "off" | "pending" | "blocked" | "waiting-for-live" | "detecting-live" | "persistent-wait" | "persistent-paused" | null;
+  autoReadIssue?: BudgetReadIssue;
+  capReadIssue?: BudgetReadIssue;
+  autoHoldReason?: string;
   totalBudgetMinor: number | null;
   maxBudgetMinor: number | null;
   viewerBoostBudgetMinor: number | null;
@@ -50,6 +54,8 @@ export function buildCreatorOverviewRow(client: AutomationClient, source: {
   performance?: AutomationPerformance;
   cap?: BudgetCapStatus;
   auto?: BudgetAutoStatus;
+  capReadIssue?: BudgetReadIssue;
+  autoReadIssue?: BudgetReadIssue;
 }, now: number): CreatorOverviewRow {
   const fresh = isFreshAutomationClient(client, now);
   const campaign = fresh ? client.campaign : null;
@@ -61,8 +67,9 @@ export function buildCreatorOverviewRow(client: AutomationClient, source: {
   const skuOrders = totalForReturnedHours(series, "orders");
   const liveViews = totalForReturnedHours(series, "liveViews");
   const auto = !monitoringOnly && source.auto?.clientId === client.clientId ? source.auto : undefined;
+  const autoHoldReason = auto ? persistentAutoHoldReason(auto) : null;
   const paused = auto && isPersistentAutoSession(auto) && (auto.overviewState === "blocked" ||
-    (auto.overviewState === "on" && persistentAutoHoldReason(auto) !== null));
+    (auto.overviewState === "on" && autoHoldReason !== null));
   const waitingForLive = auto?.overviewState === "on" && auto.mode === "live" && auto.strategy === "continuous"
     && auto.evidenceMode === VERIFIED_ROOM_SPEND_TREND && supportsAutoWaitingForLive(client.clientId)
     && auto.continuousSession?.status === "ARMED" && auto.continuousSession.waitingForLive === true;
@@ -79,6 +86,9 @@ export function buildCreatorOverviewRow(client: AutomationClient, source: {
     campaignName: campaign?.campaignName ?? null,
     scheduleTime: campaign?.scheduleStartAt ? { startAt: campaign.scheduleStartAt, endAt: campaign.scheduleEndAt ?? null } : null,
     autoBudget: paused ? "persistent-paused" : waitingForLive ? waitingAuto : auto?.overviewState ?? null,
+    ...(!monitoringOnly && source.autoReadIssue ? { autoReadIssue: source.autoReadIssue } : {}),
+    ...(!monitoringOnly && source.capReadIssue ? { capReadIssue: source.capReadIssue } : {}),
+    ...(autoHoldReason ? { autoHoldReason } : {}),
     totalBudgetMinor: campaign?.dailyBudgetMinor ?? null,
     maxBudgetMinor: !monitoringOnly && source.cap?.clientId === client.clientId ? source.cap.cap?.clientDailyCapMinor ?? null : null,
     viewerBoostBudgetMinor: campaign?.viewerBoostBudgetMinor ?? null,

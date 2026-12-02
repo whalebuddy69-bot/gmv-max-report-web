@@ -80,6 +80,16 @@ describe("Creator overview data", () => {
     }
   });
 
+  it("shows campaign change as a hold, not OFF, while below threshold remains a normal wait", () => {
+    const clientId = "ashopbytheta";
+    const scoped = { ...client, clientId };
+    const session = { ...auto.continuousSession!, autoDetectLive: true, keepAutoAcrossRooms: true } as const;
+    const live = { ...auto, clientId, evidenceMode: "verified-room-spend-trend", continuousSession: session } satisfies BudgetAutoStatus;
+    const row = buildCreatorOverviewRow(scoped, { auto: { ...live, continuousSession: { ...session, reason: "CAMPAIGN_CHANGED" } } }, now);
+    expect(row).toMatchObject({ autoBudget: "persistent-paused", autoHoldReason: "พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม" });
+    expect(buildCreatorOverviewRow(scoped, { auto: { ...live, continuousSession: { ...session, reason: "BELOW_THRESHOLD" } } }, now).autoBudget).toBe("on");
+  });
+
   it("weights costs using only matched source pairs, includes zero-count cost, and exposes partial coverage", () => {
     const a = buildCreatorOverviewRow(client, { performance }, now);
     const totals = summarizeCreatorOverview([
