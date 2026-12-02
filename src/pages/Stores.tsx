@@ -33,6 +33,8 @@ import type { StoreSyncOptions } from "@/api/sync";
 import { toApiError } from "@/api/client";
 import { formatDateLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { AdsIntegrationPanel } from "@/components/report/AdsIntegrationPanel";
+import { useAuthStore } from "@/store/authStore";
 
 interface StatusStyle {
   label: string;
@@ -106,6 +108,7 @@ const SELF_HEALING: ReadonlySet<StoreAuthorizationStatus> = new Set(["syncError"
 type Filter = "all" | "attention" | StoreAuthorizationStatus;
 
 export function StoresPage() {
+  const isAdmin = useAuthStore((state) => state.user?.role === "admin");
   const [filter, setFilter] = useState<Filter>("attention");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -309,6 +312,7 @@ export function StoresPage() {
       </div>
 
       <div className="scrollbar-thin flex-1 space-y-3 overflow-y-auto p-4">
+        {isAdmin ? <AdsIntegrationPanel stores={stores} /> : null}
         {/* shown even while the list is still loading */}
         {outcome ? (
           <AuthorizeOutcomeBanner
