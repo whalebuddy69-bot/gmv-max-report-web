@@ -124,6 +124,7 @@ export const budgetAutoStatusSchema = z.object({
   }).nullable().optional(),
   preview: autoPreviewSchema.nullable(),
   blockers: z.array(autoStatusCode).max(24),
+  campaignChange: z.object({ previousCampaignId: tiktokNumericId, currentCampaignId: tiktokNumericId }).strict().optional(),
   canArm: z.boolean().optional(),
   canStop: z.boolean().optional(),
 }).refine((value) => (!requiresVerifiedRoomSpendTrendAuto(value.clientId) && value.evidenceMode !== VERIFIED_ROOM_SPEND_TREND) ||
@@ -159,7 +160,11 @@ export const budgetAutoStatusSchema = z.object({
   .refine((value) => value.continuousSession?.allowExhaustedRecovery !== true || value.continuousSession.autoDetectLive === true,
     "exhausted budget recovery requires LIVE detection authorization")
   .refine((value) => value.continuousSession?.keepAutoAcrossRooms !== true || value.continuousSession.autoDetectLive === true,
-    "keeping Auto across rooms requires LIVE detection authorization");
+    "keeping Auto across rooms requires LIVE detection authorization")
+  .refine((value) => !value.campaignChange || (value.clientId === SRIHIW_CAP_CLIENT_ID && value.strategy === "continuous" &&
+    value.campaignChange.previousCampaignId !== value.campaignChange.currentCampaignId &&
+    value.blockers.includes("CAMPAIGN_CHANGED") && value.canArm !== true),
+    "changed campaign evidence must hold Srihiw Auto");
 
 const budgetAutoExactArmInputSchema = z.object({
   expectedCampaignId: tiktokNumericId,

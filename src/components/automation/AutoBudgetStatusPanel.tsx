@@ -2,9 +2,10 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Activity } from "lucide-react";
 import { AutomationDisclosureBody, AutomationDisclosureRow, AutomationSwitchTrack, automationDisclosureFrame } from "./AutomationDisclosure";
+import { MyushopBudgetRecovery } from "./MyushopBudgetRecovery";
 import { armBudgetAuto, armBudgetAutoContinuous, fetchBudgetAutoOverviewStatus, fetchBudgetAutoStatus, requiresVerifiedRoomSpendTrendAuto,
   stopBudgetAuto, stopBudgetAutoContinuous, supportsAutoWaitingForLive, supportsContinuousAutoEvidence,
-  LIVE_WAITING_FOR_SPEND, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE,
+  LIVE_WAITING_FOR_SPEND, MYUSHOP_CAP_CLIENT_ID, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE,
   type BudgetAutoArmInput, type BudgetAutoSpendTrendArmInput, type BudgetAutoVerifiedContinuousArmInput, type BudgetAutoVerifiedRoomSpendTrendArmInput, type BudgetAutoStatus,
   type BudgetCapClientId } from "@/api/automationBudget";
 import { ApiError } from "@/api/client";
@@ -217,7 +218,7 @@ function isPersistentArmPreview(data: BudgetAutoStatus, preview: NonNullable<Bud
 
 /** The server's explicit capability is necessary, including when spend is below threshold. */
 export function getAutoArmPreview(data: BudgetAutoStatus, campaignId: string | null, now: number, requirePersistent = false) {
-  if (data.mode !== "live" || data.canArm !== true || data.blockers.length || data.grant !== null || data.canStop === true) return null;
+  if (data.mode !== "live" || data.canArm !== true || data.blockers.length || data.campaignChange || data.grant !== null || data.canStop === true) return null;
   const continuous = isContinuous(data);
   if ((data.evidenceMode !== undefined || data.strategy === "continuous" || requiresVerifiedRoomSpendTrendAuto(data.clientId)) && !continuous) return null;
   if (data.continuousSession && (!continuous || data.continuousSession.status !== "STOPPED")) return null;
@@ -308,6 +309,11 @@ export function AutoBudgetStatusBody({ data, campaignId, now }: {
     ? autoReasonText(session.reason) ?? "ระบบยังไม่ยืนยันเงื่อนไขให้เพิ่มงบ" : null;
   return <>
     <Badge variant="outline" className="mt-2 whitespace-normal">{continuous && data.mode === "live" ? "โหมดจริง · ทำงานเมื่อเปิด Auto และเข้าเกณฑ์" : modeLabels[data.mode]}</Badge>
+    {data.campaignChange && <div role="status" className="mt-2 space-y-1 rounded-md border px-2.5 py-2 text-xs">
+      <p className="font-medium">พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม</p>
+      <p className="break-all">เดิม <code>{data.campaignChange.previousCampaignId}</code> → ใหม่ <code>{data.campaignChange.currentCampaignId}</code></p>
+      <p>{data.canStop ? "กดหยุด Auto ของแคมเปญเดิมก่อน" : "ให้บัญชีที่เปิด Auto เดิมกดหยุดก่อน"} แล้วตรวจเงื่อนไขและยืนยันเปิด Auto ของแคมเปญใหม่แยกต่างหาก ระบบไม่ย้ายให้เอง</p>
+    </div>}
     {session && <p className="mt-2 text-xs text-muted-foreground">{session.status === "STOPPED" ? "รอบ Auto ก่อนหน้า" : "สถานะ Auto ต่อเนื่อง"}: {hold ? `เปิดอยู่ · พัก: ${hold}` : waiting ? waitingSessionLabel(data) : boundWaiting ? boundWaitingForSpendLabel : persistentAutoIsRechecking(data) ? persistentRecheckLabel : continuousLabels[session.status]} · เปิด Auto {time.format(new Date(session.startedAt))} (เวลาไทย){sessionReason && sessionReason !== hold ? ` · ${sessionReason}` : ""}</p>}
     {waiting && session?.autoDetectLive !== true && <p className="text-xs text-muted-foreground">{legacyLiveWaitGuidance}</p>}
     {waiting && detectsWhileWaiting && !persistent && !waitingPreview && <p className="text-xs text-muted-foreground">{autoDetectLiveRule}</p>}
@@ -493,7 +499,8 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
       </label>}
     </>}
     {!compact && stopId && <Button type="button" variant="outline" className="min-h-10" disabled={pending !== null || needsFreshRead} onClick={() => void stop()}>
-      {pending === "stop" ? "กำลังตรวจผลการหยุด…" : stopSessionId ? "หยุด Auto ต่อเนื่อง" : "หยุดรอบ Auto"}
+      {pending === "stop" ? "กำลังตรวจผลการหยุด…" : data.campaignChange ? "หยุด Auto ของแคมเปญเดิม"
+        : stopSessionId ? "หยุด Auto ต่อเนื่อง" : "หยุดรอบ Auto"}
     </Button>}
     {draft ? <div className="space-y-2">
       <p className="font-medium">{persistentDraft ? "เปิด Auto ค้างสำหรับแคมเปญนี้" : autoDetectDraft ? waitingDraft ? "เปิด Auto ให้ตรวจหาห้อง LIVE ของแคมเปญนี้" : "เปิด Auto สำหรับห้อง LIVE นี้"
@@ -616,5 +623,6 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
       </>
       : <><p role="status" className="mt-2 text-xs text-muted-foreground">{pendingText}</p>
         {(query.isError || (resolveCampaignFromStatus && !query.isPending)) && <RefreshAutoStatus refresh={query.refetch} refreshing={query.isFetching} />}</>}
+    {resolveCampaignFromStatus && clientId === MYUSHOP_CAP_CLIENT_ID && <MyushopBudgetRecovery userId={userId} />}
   </section>;
 }
