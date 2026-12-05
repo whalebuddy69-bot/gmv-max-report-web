@@ -3,7 +3,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { Activity } from "lucide-react";
 import { AutomationDisclosureBody, AutomationDisclosureRow, AutomationSwitchTrack, automationDisclosureFrame } from "./AutomationDisclosure";
 import { MyushopBudgetRecovery } from "./MyushopBudgetRecovery";
-import { armBudgetAuto, armBudgetAutoContinuous, fetchBudgetAutoOverviewStatus, fetchBudgetAutoStatus, requiresVerifiedRoomSpendTrendAuto,
+import { armBudgetAuto, armBudgetAutoContinuous, enableBudgetAutoCampaignFollow, fetchBudgetAutoOverviewStatus, fetchBudgetAutoStatus, requiresVerifiedRoomSpendTrendAuto,
   stopBudgetAuto, stopBudgetAutoContinuous, supportsAutoWaitingForLive, supportsContinuousAutoEvidence,
   LIVE_WAITING_FOR_SPEND, MYUSHOP_CAP_CLIENT_ID, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE,
   type BudgetAutoArmInput, type BudgetAutoSpendTrendArmInput, type BudgetAutoVerifiedContinuousArmInput, type BudgetAutoVerifiedRoomSpendTrendArmInput, type BudgetAutoStatus,
@@ -87,6 +87,8 @@ const continuousReasons = new Map([
 const continuousRule = "ไม่จำกัดจำนวนครั้ง แต่ไม่เกินเพดานงบ · คำนวณจากงบปัจจุบันใหม่ทุกครั้ง";
 const continuousStopRule = "หยุดเมื่อไม่พบแคมเปญที่เปิด Auto ไว้ หรือ LIVE จบหรือเปลี่ยนห้อง · กดหยุดเองได้";
 const persistentAutoRule = "Auto เปิดค้างเฉพาะแคมเปญนี้ข้ามห้อง LIVE และจะไม่ย้ายไปแคมเปญอื่น ใช้งบล่าสุดที่ TikTok ยืนยันโดยอัตโนมัติ · เพิ่ม 20% แล้วปัดขึ้นเป็นบาทเต็ม เมื่อเปลี่ยนงบ เพดาน หรือ ROI ที่ยืนยันได้ ระบบจะตรวจข้อมูลใหม่โดยไม่ต้องเปิด Auto ซ้ำ ถ้ายังไม่ถึงเวลาแคมเปญหรือไม่มีห้อง LIVE ระบบจะรอ หากตรวจความปลอดภัยไม่ผ่าน ระบบจะพักการเพิ่มงบโดยยังเปิดอยู่ คุณกดหยุดได้ทุกเมื่อ และระบบจะหยุดหากถูกถอนสิทธิ์";
+const followingAutoRule = "Auto เปิดค้างระดับ Creator และตามแคมเปญ LIVE GMV Max ใหม่ใน Ad Account เดิม เมื่อยืนยันได้ว่าแคมเปญเดิมหยุดแล้วและมีแคมเปญใหม่ที่เข้าเงื่อนไขเพียงรายการเดียว ระบบจะรอถ้ายังแยกแคมเปญไม่ได้ มีคำสั่งงบที่ยังไม่ทราบผล หรือเพิ่มแล้วเกินเพดาน และจะตรวจห้อง LIVE กับยอดใช้ใหม่ก่อนเพิ่มงบจริง คุณกดหยุดได้ทุกเมื่อ";
+const followingAutoAttestation = "ยืนยันว่าปิด Auto Budget ของ TikTok สำหรับแคมเปญปัจจุบันแล้ว และจะปิดสำหรับแคมเปญใหม่ของ Creator นี้ด้วย โดยจะไม่มีคนหรือระบบอื่นแก้งบพร้อมกันทั้งสองกรณี";
 const legacyRoomGuidance = "รอบเดิมยังใช้เงื่อนไขเดิม หากต้องการเปิดค้างสำหรับแคมเปญเดิม ให้หยุด Auto แล้วเปิดใหม่หนึ่งครั้ง";
 const spendTrendRule = "เทียบยอดใช้จาก TikTok ทุก 1 นาที · เพิ่มได้เมื่อยอดใช้เพิ่มจากรอบก่อนเท่านั้น";
 const spendTrendStopRule = "พักเมื่อยอดไม่เพิ่มหรืออ่านข้อมูลไม่ได้ · หยุดเมื่อไม่พบแคมเปญเดิม หรือกดหยุดเอง";
@@ -241,6 +243,7 @@ export function getAutoArmPreview(data: BudgetAutoStatus, campaignId: string | n
   const preview = currentPreview(data, campaignId, now, 45_000);
   if (!preview || !isNumericId(preview.campaignId)) return null;
   if (requirePersistent && !isPersistentArmPreview(data, preview)) return null;
+  if (preview.followCampaigns === true && !isPersistentArmPreview(data, preview)) return null;
   if ((preview.allowExhaustedRecovery === true || preview.keepAutoAcrossRooms === true) && preview.autoDetectLive !== true) return null;
   if (preview.waitingForLive === true) return isWaitingArmPreview(data, preview) ? preview : null;
   if (preview.status === LIVE_WAITING_FOR_SPEND) return isRoomWaitingForSpend(data, preview) ? preview : null;
@@ -251,12 +254,14 @@ export function getAutoArmPreview(data: BudgetAutoStatus, campaignId: string | n
 
 /** Build only the authorization shown in the fresh, exact campaign review. */
 export function buildAutoArmDraft(data: BudgetAutoStatus, preview: NonNullable<BudgetAutoStatus["preview"]>, durationMinutes: number): AutoDraft | null {
+  if (preview.followCampaigns === true && !isPersistentArmPreview(data, preview)) return null;
   const input = { expectedCampaignId: preview.campaignId, expectedBudgetMinor: preview.currentBudgetMinor,
     expectedPolicyRevision: preview.policyRevision };
   if (!isContinuous(data)) return { strategy: "one-shot", input: { ...input, durationMinutes } };
   const autoDetect = preview.autoDetectLive === true ? { autoDetectLive: true as const,
     ...(preview.allowExhaustedRecovery === true ? { allowExhaustedRecovery: true as const } : {}),
-    ...(preview.keepAutoAcrossRooms === true ? { keepAutoAcrossRooms: true as const } : {}) } : {};
+    ...(preview.keepAutoAcrossRooms === true ? { keepAutoAcrossRooms: true as const } : {}),
+    ...(preview.followCampaigns === true ? { followCampaigns: true as const } : {}) } : {};
   if (isWaitingArmPreview(data, preview)) return { strategy: "continuous", evidenceMode: VERIFIED_ROOM_SPEND_TREND,
     input: { ...input, ...autoDetect, expectedLiveSessionId: null, evidenceMode: VERIFIED_ROOM_SPEND_TREND } };
   if (usesSpendTrend(data)) return { strategy: "continuous", evidenceMode: "spend-trend", input: { ...input, evidenceMode: "spend-trend" } };
@@ -275,7 +280,8 @@ export function matchesAutoArmDraft(data: BudgetAutoStatus, latest: NonNullable<
   if (draft.strategy !== "continuous") return true;
   const hybrid = draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND;
   if ((latest.allowExhaustedRecovery === true) !== (hybrid && draft.input.allowExhaustedRecovery === true)
-    || (latest.keepAutoAcrossRooms === true) !== (hybrid && draft.input.keepAutoAcrossRooms === true)) return false;
+    || (latest.keepAutoAcrossRooms === true) !== (hybrid && draft.input.keepAutoAcrossRooms === true)
+    || (latest.followCampaigns === true) !== (hybrid && draft.input.followCampaigns === true)) return false;
   const waiting = isWaitingArmPreview(data, latest);
   const waitingDraft = hybrid && draft.input.expectedLiveSessionId === null;
   const sameDetection = (latest.autoDetectLive === true) === (hybrid && draft.input.autoDetectLive === true);
@@ -300,6 +306,14 @@ export function autoFormSwitchState(data: BudgetAutoStatus, clientId: BudgetCapC
   return data.mode !== "live" || data.canArm === true ? false : null;
 }
 
+export function autoCampaignFollowSession(data: BudgetAutoStatus, clientId: BudgetCapClientId): string | null {
+  const session = data.continuousSession;
+  if (data.clientId !== clientId || data.canEnableCampaignFollow !== true || data.canStop !== true || data.canArm === true ||
+    data.mode !== "live" || !usesVerifiedRoomSpendTrend(data) || session?.status !== "ARMED" ||
+    session.autoDetectLive !== true || session.keepAutoAcrossRooms !== true || session.followCampaigns === true) return null;
+  return session.sessionId;
+}
+
 /** A recent fetch does not prove that the underlying provider spend is current. */
 export function AutoBudgetStatusBody({ data, campaignId, now }: {
   data: BudgetAutoStatus;
@@ -316,6 +330,8 @@ export function AutoBudgetStatusBody({ data, campaignId, now }: {
   const activeSession = session && session.status !== "STOPPED" ? session : null;
   const recovery = activeSession ? activeSession.allowExhaustedRecovery === true : preview?.allowExhaustedRecovery === true;
   const persistent = activeSession ? activeSession.keepAutoAcrossRooms === true : preview?.keepAutoAcrossRooms === true;
+  const following = activeSession ? activeSession.followCampaigns === true : preview?.followCampaigns === true;
+  const canFollowExisting = autoCampaignFollowSession(data, data.clientId) !== null;
   const hold = persistentAutoHoldReason(data);
   const waiting = data.mode === "live" && sessionIsWaitingForLive(data);
   const detectsWhileWaiting = waiting ? session?.autoDetectLive === true : preview?.autoDetectLive === true;
@@ -325,10 +341,17 @@ export function AutoBudgetStatusBody({ data, campaignId, now }: {
     ? autoReasonText(session.reason) ?? "ระบบยังไม่ยืนยันเงื่อนไขให้เพิ่มงบ" : null;
   return <>
     <Badge variant="outline" className="mt-2 whitespace-normal">{continuous && data.mode === "live" ? "โหมดจริง · ทำงานเมื่อเปิด Auto และเข้าเกณฑ์" : modeLabels[data.mode]}</Badge>
+    {activeSession?.followCampaigns === true && <Badge variant="outline" className="ml-2 mt-2 whitespace-normal">ตามแคมเปญใหม่ของ Creator</Badge>}
+    {activeSession?.followCampaigns === true && activeSession.campaignId && <p className="mt-2 text-xs text-muted-foreground">
+      แคมเปญที่ Auto ติดตาม: <code className="break-all">{activeSession.campaignId}</code>
+      {activeSession.previousCampaignId && activeSession.campaignMovedAt && <> · ย้ายจาก <code className="break-all">{activeSession.previousCampaignId}</code> เมื่อ {time.format(new Date(activeSession.campaignMovedAt))} (เวลาไทย)</>}
+    </p>}
     {data.campaignChange && <div role="status" className="mt-2 space-y-1 rounded-md border px-2.5 py-2 text-xs">
       <p className="font-medium">พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม</p>
       <p className="break-all">เดิม <code>{data.campaignChange.previousCampaignId}</code> → ใหม่ <code>{data.campaignChange.currentCampaignId}</code></p>
-      <p>{data.canStop ? "กดหยุด Auto ของแคมเปญเดิมก่อน" : "ให้บัญชีที่เปิด Auto เดิมกดหยุดก่อน"} แล้วตรวจเงื่อนไขและยืนยันเปิด Auto ของแคมเปญใหม่แยกต่างหาก ระบบไม่ย้ายให้เอง</p>
+      {following ? <p>ระบบกำลังรอยืนยันเงื่อนไขก่อนย้าย ไม่ต้องปิดแล้วเปิด Auto ใหม่</p>
+        : canFollowExisting ? <p>กด “ให้ Auto ตามแคมเปญใหม่” แล้วอ่านและยืนยันขอบเขตการทำงานระดับ Creator ได้โดยไม่ต้องหยุด Auto ก่อน</p>
+          : <p>{data.canStop ? "กดหยุด Auto ของแคมเปญเดิมก่อน" : "ให้บัญชีที่เปิด Auto เดิมกดหยุดก่อน"} แล้วตรวจเงื่อนไขและยืนยันเปิด Auto ของแคมเปญใหม่แยกต่างหาก ระบบไม่ย้ายให้เอง</p>}
     </div>}
     {session && <p className="mt-2 text-xs text-muted-foreground">{session.status === "STOPPED" ? "รอบ Auto ก่อนหน้า" : "สถานะ Auto ต่อเนื่อง"}: {hold ? `เปิดอยู่ · พัก: ${hold}` : waiting ? waitingSessionLabel(data) : boundWaiting ? boundWaitingForSpendLabel : persistentAutoIsRechecking(data) ? persistentRecheckLabel : continuousLabels[session.status]} · เปิด Auto {time.format(new Date(session.startedAt))} (เวลาไทย){sessionReason && sessionReason !== hold ? ` · ${sessionReason}` : ""}</p>}
     {waiting && session?.autoDetectLive !== true && <p className="text-xs text-muted-foreground">{legacyLiveWaitGuidance}</p>}
@@ -355,7 +378,7 @@ export function AutoBudgetStatusBody({ data, campaignId, now }: {
     </div>}
     {continuous && <details className="mt-2 text-xs text-muted-foreground">
       <summary className="w-fit cursor-pointer py-1">หลักเกณฑ์และข้อจำกัดของ Auto ต่อเนื่อง</summary>
-      <p className="mt-1">{continuousRule} · {persistent ? `${activeSession ? "" : "เมื่อคุณยืนยันเปิด: "}${persistentAutoRule}` : spendTrend ? spendTrendStopRule : continuousStopRule}</p>
+      <p className="mt-1">{continuousRule} · {persistent ? `${activeSession ? "" : "เมื่อคุณยืนยันเปิด: "}${following ? followingAutoRule : persistentAutoRule}` : spendTrend ? spendTrendStopRule : continuousStopRule}</p>
       {spendTrend && <p className="mt-1">{spendTrendRule} · {spendTrendCaveat}</p>}
       {verifiedRoomSpendTrend && <p className="mt-1">{recovery ? verifiedRoomWithRecoveryRule : verifiedRoomSpendTrendRule} · {verifiedRoomSpendTrendCaveat}</p>}
       {verifiedRoomSpendTrend && recovery && <p className="mt-1">{exhaustedRecoveryRule}</p>}
@@ -387,13 +410,16 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
   const [draft, setDraft] = useState<AutoDraft | null>(null);
   const [nativeOff, setNativeOff] = useState(false);
   const [exclusive, setExclusive] = useState(false);
-  const [pending, setPending] = useState<"arm" | "stop" | null>(null);
+  const [pending, setPending] = useState<"arm" | "stop" | "follow" | null>(null);
+  const [followReviewSession, setFollowReviewSession] = useState<string | null>(null);
+  const [followAcknowledged, setFollowAcknowledged] = useState(false);
   const [notice, setNotice] = useState("");
   const [lastAttemptAt, setLastAttemptAt] = useState<number | null>(null);
   const busy = useRef(false);
   const durationId = useId();
   const recoveryConsentId = useId();
   const persistentConsentId = useId();
+  const followConsentId = useId();
   const needsFreshRead = lastAttemptAt !== null && dataUpdatedAt <= lastAttemptAt;
   const now = Date.now();
   const compact = variant === "campaign-form";
@@ -408,6 +434,13 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
   const stopSessionId = canStop && session && session.status !== "STOPPED" ? session.sessionId : null;
   const stopGrantId = canStop && data.grant && (data.grant.status === "ARMED" || data.grant.status === "RESERVED") ? data.grant.grantId : null;
   const stopId = stopSessionId ?? stopGrantId;
+  const followSessionId = autoCampaignFollowSession(data, clientId);
+  const followStatusFresh = () => {
+    const age = Date.now() - dataUpdatedAt;
+    return Number.isFinite(age) && age >= -5_000 && age <= 45_000;
+  };
+  const canReviewFollow = !!followSessionId && !blockAutoStart && !needsFreshRead && followStatusFresh() && pending === null && !refreshing;
+  const followReviewCurrent = !!followReviewSession && followReviewSession === followSessionId;
   const readiness = compact && data.clientId === clientId && switchState !== true && !stopId
     ? compactArmReadiness(data, campaignId, now, blockAutoStart) : null;
   const switchLabel = switchState === null ? data.overviewState === "blocked" ? "พักเพื่อตรวจข้อมูล"
@@ -424,6 +457,7 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
   const autoDetectDraft = draft?.strategy === "continuous" && draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND && draft.input.autoDetectLive === true;
   const recoveryDraft = draft?.strategy === "continuous" && draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND && draft.input.allowExhaustedRecovery === true;
   const persistentDraft = draft?.strategy === "continuous" && draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND && draft.input.keepAutoAcrossRooms === true;
+  const followDraft = draft?.strategy === "continuous" && draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND && draft.input.followCampaigns === true;
   const consentDescription = [persistentDraft ? persistentConsentId : null, recoveryDraft ? recoveryConsentId : null].filter(Boolean).join(" ");
   const draftActualStart = draft?.strategy === "continuous" && draft.evidenceMode !== "spend-trend" ? liveStartTime(draft.liveSessionStartedAt) : null;
   const attestationComplete = spendTrendDraft || (nativeOff && exclusive);
@@ -452,7 +486,8 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
       if (draft.strategy === "continuous") {
         const session = await armBudgetAutoContinuous(clientId, draft.evidenceMode === "spend-trend" ? draft.input
           : { ...draft.input, nativeAutoOff: true, noConcurrentChanges: true });
-        setNotice(persistentDraft ? "บันทึกการเปิด Auto ค้างสำหรับแคมเปญนี้แล้ว · ยังไม่ยืนยันว่าเพิ่มงบ"
+        setNotice(followDraft ? "บันทึกการเปิด Auto ระดับ Creator และตามแคมเปญใหม่แล้ว · ยังไม่ยืนยันว่าเพิ่มงบ"
+          : persistentDraft ? "บันทึกการเปิด Auto ค้างสำหรับแคมเปญนี้แล้ว · ยังไม่ยืนยันว่าเพิ่มงบ"
           : waitingDraft ? autoDetectDraft ? "บันทึกการเปิด Auto แล้ว · รอตรวจสถานะห้อง LIVE · ยังไม่ยืนยันว่าเพิ่มงบ"
           : "บันทึกการเปิด Auto เพื่อรอ LIVE แล้ว · ยังไม่ยืนยันว่าเพิ่มงบ"
           : `บันทึกการเปิด Auto ต่อเนื่องแล้ว · เริ่ม ${time.format(new Date(session.startedAt))} (เวลาไทย) · ยังไม่ยืนยันว่าเพิ่มงบ`);
@@ -477,6 +512,8 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
     if (busy.current || needsFreshRead || !stopId) return;
     busy.current = true;
     setPending("stop");
+    setFollowReviewSession(null);
+    setFollowAcknowledged(false);
     setNotice("");
     setLastAttemptAt(dataUpdatedAt);
     try {
@@ -494,12 +531,33 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
     }
   }
 
-  if (!compact && !preview && !stopId && !draft && !notice && !pending) return null;
+  async function confirmFollow() {
+    if (busy.current || !canReviewFollow || !followStatusFresh() || !followReviewCurrent || !followAcknowledged || !followSessionId) return;
+    busy.current = true;
+    setPending("follow");
+    setNotice("");
+    setLastAttemptAt(dataUpdatedAt);
+    try {
+      await enableBudgetAutoCampaignFollow(clientId, followSessionId);
+      setNotice("บันทึกให้ Auto ตามแคมเปญใหม่แล้ว · ไม่ได้ส่งคำสั่งเพิ่มงบ");
+      onChanged?.();
+    } catch {
+      setNotice("ยังยืนยันผลการตั้งค่าไม่ได้ กรุณาตรวจสถานะล่าสุดก่อนส่งคำสั่งใหม่");
+    } finally {
+      setFollowReviewSession(null);
+      setFollowAcknowledged(false);
+      try { await refresh(); } catch { /* Never retry a write from unclear state. */ }
+      busy.current = false;
+      setPending(null);
+    }
+  }
+
+  if (!compact && !preview && !stopId && !draft && !notice && !pending && !followSessionId) return null;
   return <div className={compact ? "space-y-1.5 text-sm" : "mt-3 space-y-2 border-t border-border pt-3 text-sm"}>
     {compact && <>
       <AutomationDisclosureRow title="Auto budget increase" titleId={compactTitleId} layout="compact-auto-row"
         controlsId={compactDetailsId ?? `${durationId}-details`} expanded={showCompactDetails} onToggle={onToggleCompactDetails ?? (() => {})} status={pending
-        ? <span role="status">{pending === "stop" ? "กำลังตรวจผลการหยุด…" : "กำลังเปิด Auto…"}</span>
+        ? <span role="status">{pending === "stop" ? "กำลังตรวจผลการหยุด…" : pending === "follow" ? "กำลังตั้งค่าให้ Auto ตามแคมเปญใหม่…" : "กำลังเปิด Auto…"}</span>
         : <span>{switchLabel}{readiness?.reason ? ` · ${readiness.reason}` : ""}</span>} trailingControl={
         switchState !== null ? <button type="button" role="switch" aria-checked={switchState} aria-label="Auto budget increase"
           disabled={pending !== null || needsFreshRead || (switchState ? !stopId : !!stopId || !preview || blockAutoStart || draft !== null || (!continuous && !durationValid))}
@@ -515,11 +573,31 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
       </label>}
     </>}
     {!compact && stopId && <Button type="button" variant="outline" className="min-h-10" disabled={pending !== null || needsFreshRead} onClick={() => void stop()}>
-      {pending === "stop" ? "กำลังตรวจผลการหยุด…" : data.campaignChange ? "หยุด Auto ของแคมเปญเดิม"
-        : stopSessionId ? "หยุด Auto ต่อเนื่อง" : "หยุดรอบ Auto"}
+      {pending === "stop" ? "กำลังตรวจผลการหยุด…" : session?.followCampaigns === true ? "หยุด Auto ของ Creator"
+        : data.campaignChange ? "หยุด Auto ของแคมเปญเดิม" : stopSessionId ? "หยุด Auto ต่อเนื่อง" : "หยุดรอบ Auto"}
     </Button>}
+    {followSessionId && !followReviewCurrent && <Button type="button" variant="outline" className="min-h-10"
+      disabled={!canReviewFollow || draft !== null} onClick={() => {
+        if (busy.current || !canReviewFollow || !followStatusFresh()) return;
+        setNotice("");
+        setFollowAcknowledged(false);
+        setFollowReviewSession(followSessionId);
+      }}>ให้ Auto ตามแคมเปญใหม่</Button>}
+    {followReviewCurrent && <div className="space-y-2 rounded-md border px-3 py-2 text-sm">
+      <p className="font-medium">อนุญาตให้ Auto ตามแคมเปญใหม่ของ Creator นี้</p>
+      <p id={followConsentId} className="text-xs text-muted-foreground">{followingAutoRule} · ใช้เงินจริงเมื่อเข้าเกณฑ์</p>
+      <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+        checked={followAcknowledged} disabled={!canReviewFollow} onChange={event => setFollowAcknowledged(event.target.checked)} />{followingAutoAttestation}</label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" className="min-h-10" aria-describedby={followConsentId} disabled={!canReviewFollow || !followAcknowledged}
+          onClick={() => void confirmFollow()}>{pending === "follow" ? "กำลังบันทึก…" : "ยืนยันให้ Auto ตามแคมเปญใหม่"}</Button>
+        <Button type="button" variant="outline" className="min-h-10" disabled={pending !== null} onClick={() => {
+          setFollowReviewSession(null); setFollowAcknowledged(false);
+        }}>ยกเลิก</Button>
+      </div>
+    </div>}
     {draft ? <div className="space-y-2">
-      <p className="font-medium">{persistentDraft ? "เปิด Auto ค้างสำหรับแคมเปญนี้" : autoDetectDraft ? waitingDraft ? "เปิด Auto ให้ตรวจหาห้อง LIVE ของแคมเปญนี้" : "เปิด Auto สำหรับห้อง LIVE นี้"
+      <p className="font-medium">{followDraft ? "เปิด Auto ค้างระดับ Creator และตามแคมเปญใหม่" : persistentDraft ? "เปิด Auto ค้างสำหรับแคมเปญนี้" : autoDetectDraft ? waitingDraft ? "เปิด Auto ให้ตรวจหาห้อง LIVE ของแคมเปญนี้" : "เปิด Auto สำหรับห้อง LIVE นี้"
         : waitingDraft ? "เปิด Auto ล่วงหน้าเพื่อรอ LIVE ของแคมเปญนี้"
         : draft.strategy === "continuous" ? "เปิด Auto ต่อเนื่องสำหรับแคมเปญนี้ทันที" : `เปิด Auto สำหรับแคมเปญนี้ทันที ${draft.input.durationMinutes} นาที`}</p>
       <p className="text-xs text-muted-foreground">ฐานงบ {formatBudgetBaht(draft.input.expectedBudgetMinor)} · {draft.strategy === "continuous" ? continuousRule : "เพิ่มได้สูงสุดหนึ่งครั้งเมื่อเข้าเกณฑ์"} · ใช้เงินจริง</p>
@@ -528,17 +606,17 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
         : waitingDraft ? <p className="text-xs text-muted-foreground">{recoveryDraft ? verifiedRoomWithRecoveryRule : waitingForLiveRule}{!persistentDraft && ` · ${autoDetectDraft ? autoDetectLiveRule : continuousStopRule}`} · {verifiedRoomSpendTrendCaveat}</p>
         : <p className="text-xs text-muted-foreground">LIVE ID <span className="tabular break-all">{draft.input.expectedLiveSessionId}</span>{!persistentDraft && ` · ${continuousStopRule}`}
           {draft.evidenceMode === VERIFIED_ROOM_SPEND_TREND && ` · ${recoveryDraft ? verifiedRoomWithRecoveryRule : verifiedRoomSpendTrendRule} · ${verifiedRoomSpendTrendCaveat}`}</p>)}
-      {persistentDraft && <p id={persistentConsentId} className="text-xs font-medium">{persistentAutoRule}</p>}
+      {persistentDraft && <p id={persistentConsentId} className="text-xs font-medium">{followDraft ? followingAutoRule : persistentAutoRule}</p>}
       {recoveryDraft && <p id={recoveryConsentId} className="text-xs font-medium">{exhaustedRecoveryRule}</p>}
       {draftActualStart && <p className="text-xs text-muted-foreground">{draftActualStart}</p>}
       {!matchesDraft() && <p role="status" className="text-xs text-muted-foreground">{draft.strategy === "continuous" && draft.evidenceMode !== "spend-trend" ? "ข้อมูลแคมเปญ ห้อง LIVE งบ เพดาน หรือสิทธิ์เปลี่ยนแล้ว กรุณาเริ่มตรวจใหม่" : "ข้อมูลแคมเปญ งบ เพดาน หรือสิทธิ์เปลี่ยนแล้ว กรุณาเริ่มตรวจใหม่"}</p>}
       {!spendTrendDraft && <>
-        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-primary" checked={nativeOff} disabled={pending !== null || !matchesDraft()} onChange={(event) => setNativeOff(event.target.checked)} />ปิด Auto Budget ของ TikTok แล้ว</label>
-        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-primary" checked={exclusive} disabled={pending !== null || !matchesDraft()} onChange={(event) => setExclusive(event.target.checked)} />ไม่มีคนหรือระบบอื่นแก้งบพร้อมกันในช่วงนี้</label>
+        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-primary" checked={nativeOff} disabled={pending !== null || !matchesDraft()} onChange={(event) => setNativeOff(event.target.checked)} />{followDraft ? "ปิด Auto Budget ของ TikTok แล้ว และจะปิดสำหรับแคมเปญใหม่ของ Creator นี้ด้วย" : "ปิด Auto Budget ของ TikTok แล้ว"}</label>
+        <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-primary" checked={exclusive} disabled={pending !== null || !matchesDraft()} onChange={(event) => setExclusive(event.target.checked)} />{followDraft ? "จะไม่มีคนหรือระบบอื่นแก้งบพร้อมกัน ทั้งแคมเปญปัจจุบันและแคมเปญใหม่ของ Creator นี้" : "ไม่มีคนหรือระบบอื่นแก้งบพร้อมกันในช่วงนี้"}</label>
       </>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" className="min-h-10" aria-describedby={consentDescription || undefined}
-          disabled={!matchesDraft() || !attestationComplete || pending !== null || needsFreshRead} onClick={() => void confirm()}>{pending === "arm" ? "กำลังเปิด Auto…" : persistentDraft ? "ยืนยันเปิด Auto ค้าง · ใช้เงินจริง" : autoDetectDraft ? waitingDraft ? "ยืนยันเปิด Auto ให้ตรวจหา LIVE" : "ยืนยันเปิด Auto สำหรับห้องนี้" : waitingDraft ? "ยืนยันเปิด Auto รอ LIVE" : draft.strategy === "continuous" ? "ยืนยันเปิด Auto ต่อเนื่อง ใช้เงินจริง" : "ยืนยันเปิด Auto ใช้เงินจริง"}</Button>
+          disabled={!matchesDraft() || !attestationComplete || pending !== null || needsFreshRead} onClick={() => void confirm()}>{pending === "arm" ? "กำลังเปิด Auto…" : followDraft ? "ยืนยันเปิด Auto ตามแคมเปญใหม่ · ใช้เงินจริง" : persistentDraft ? "ยืนยันเปิด Auto ค้าง · ใช้เงินจริง" : autoDetectDraft ? waitingDraft ? "ยืนยันเปิด Auto ให้ตรวจหา LIVE" : "ยืนยันเปิด Auto สำหรับห้องนี้" : waitingDraft ? "ยืนยันเปิด Auto รอ LIVE" : draft.strategy === "continuous" ? "ยืนยันเปิด Auto ต่อเนื่อง ใช้เงินจริง" : "ยืนยันเปิด Auto ใช้เงินจริง"}</Button>
         <Button type="button" variant="outline" className="min-h-10" disabled={pending !== null} onClick={() => setDraft(null)}>ยกเลิก</Button>
       </div>
     </div> : !compact && preview && <form className="space-y-2" onSubmit={review}>
@@ -550,7 +628,7 @@ export function AutoBudgetControls({ data, campaignId, clientId, dataUpdatedAt, 
       <p className="text-xs text-muted-foreground">{continuous ? "เริ่มทันทีหลังยืนยัน · ไม่ต้องตั้งระยะเวลา" : "เริ่มทันทีหลังยืนยัน ไม่ใช่การตั้งเวลาเริ่มล่วงหน้า"}</p>
     </form>}
     {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
-    {(needsFreshRead || readiness?.refresh) && pending === null && <RefreshAutoStatus refresh={refresh} refreshing={refreshing} />}
+    {(needsFreshRead || readiness?.refresh || (followSessionId && !followStatusFresh())) && pending === null && <RefreshAutoStatus refresh={refresh} refreshing={refreshing} />}
   </div>;
 }
 
@@ -627,7 +705,7 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
         <p>ยอดใช้จากรายงานอาจล่าช้า และไม่ได้ยืนยันว่ากำลังไลฟ์อยู่</p>
         {blockAutoStart && <p>จัดการรายการงบหรือเพดานที่ค้างก่อนเปิด Auto</p>}
         {readCompactSummary ? summarySession?.status === "ARMED" && summarySession.keepAutoAcrossRooms === true
-          ? <><p>{persistentAutoRule}</p>{summarySession.reason && <p>{autoReasonText(summarySession.reason) ?? "ระบบยังไม่ยืนยันเงื่อนไขให้เพิ่มงบ"}</p>}</>
+          ? <><p>{summarySession.followCampaigns === true ? followingAutoRule : persistentAutoRule}</p>{summarySession.reason && <p>{autoReasonText(summarySession.reason) ?? "ระบบยังไม่ยืนยันเงื่อนไขให้เพิ่มงบ"}</p>}</>
           : summarySession?.status === "ARMED"
             ? <>{query.isSuccess && sessionIsWaitingForLive(query.data) && <p>{summarySession.autoDetectLive === true ? autoDetectLiveRule : legacyLiveWaitGuidance}</p>}
               <p>{legacyRoomGuidance}</p></>

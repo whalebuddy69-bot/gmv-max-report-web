@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PILOT_BUDGET_CLIENT_ID } from "@/api/automation";
 import { armBudgetAuto, armBudgetAutoContinuous, armPpanBudgetAutoContinuous, ASHOP_CAP_CLIENT_ID, BOOMKAN_CAP_CLIENT_ID, BUBPA_CAP_CLIENT_ID, budgetAutoStatusSchema, fetchBudgetAutoOverviewStatus, fetchBudgetAutoStatus, KOOLKOOL_CAP_CLIENT_ID, LIVE_WAITING_FOR_SPEND, MYUSHOP_CAP_CLIENT_ID, NNSHOP_CAP_CLIENT_ID, SRIHIW_CAP_CLIENT_ID, stopBudgetAuto, stopBudgetAutoContinuous, stopPpanBudgetAutoContinuous, VERIFIED_ROOM_SPEND_TREND, WAITING_FOR_LIVE, type BudgetAutoStatus, type BudgetCapClientId } from "@/api/automationBudget";
 import { ApiError, http } from "@/api/client";
-import { ALLMARS77_CAP_CLIENT_ID, LUCKYANDRICH59_CAP_CLIENT_ID } from "@/api/automationBudget";
-import { AutoBudgetControls, AutoBudgetStatusBody, AutoBudgetStatusPanel, autoFormSwitchState, buildAutoArmDraft, getAutoArmPreview, matchesAutoArmDraft, resolveAutoPanelCampaign } from "./AutoBudgetStatusPanel";
+import { ALLMARS77_CAP_CLIENT_ID, enableBudgetAutoCampaignFollow, LUCKYANDRICH59_CAP_CLIENT_ID } from "@/api/automationBudget";
+import { AutoBudgetControls, AutoBudgetStatusBody, AutoBudgetStatusPanel, autoCampaignFollowSession, autoFormSwitchState, buildAutoArmDraft, getAutoArmPreview, matchesAutoArmDraft, resolveAutoPanelCampaign } from "./AutoBudgetStatusPanel";
 
 const observedAt = "2026-03-06T01:00:00.000Z";
 const now = Date.parse(observedAt) + 2_000;
@@ -39,6 +39,89 @@ const spendTrend = {
 } satisfies BudgetAutoStatus;
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("Creator-wide Auto campaign follow", () => {
+  const clientId = ASHOP_CAP_CLIENT_ID;
+  const campaignChange = { previousCampaignId: sampleNumericCampaign, currentCampaignId: "1980000000000002" };
+  const byCampaign = { ...continuous, clientId, evidenceMode: VERIFIED_ROOM_SPEND_TREND,
+    preview: { ...continuous.preview, autoDetectLive: true, keepAutoAcrossRooms: true } } satisfies BudgetAutoStatus;
+  const creatorWide = { ...byCampaign, preview: { ...byCampaign.preview, followCampaigns: true } } satisfies BudgetAutoStatus;
+  const enabled = { ...byCampaign, canArm: false, canStop: true, preview: null, blockers: ["CAMPAIGN_CHANGED"], campaignChange,
+    continuousSession: { sessionId, status: "ARMED", startedAt: observedAt, autoDetectLive: true, keepAutoAcrossRooms: true }
+  } satisfies BudgetAutoStatus;
+
+  it("adds permission only to an exact scoped draft, expires older reviews, and sends only the explicit fields", async () => {
+    const preview = getAutoArmPreview(creatorWide, sampleNumericCampaign, now, true);
+    expect(preview?.followCampaigns).toBe(true);
+    expect(budgetAutoStatusSchema.safeParse(creatorWide).success).toBe(true);
+    const old = buildAutoArmDraft(byCampaign, byCampaign.preview, 30)!;
+    const fresh = buildAutoArmDraft(creatorWide, creatorWide.preview, 30)!;
+    expect(fresh.input).toMatchObject({ followCampaigns: true });
+    expect(old.input).not.toHaveProperty("followCampaigns");
+    expect(matchesAutoArmDraft(creatorWide, creatorWide.preview, fresh)).toBe(true);
+    expect(matchesAutoArmDraft(creatorWide, creatorWide.preview, old)).toBe(false);
+    expect(matchesAutoArmDraft(byCampaign, byCampaign.preview, fresh)).toBe(false);
+    const invalid = { ...creatorWide, preview: { ...creatorWide.preview, keepAutoAcrossRooms: undefined } };
+    expect(budgetAutoStatusSchema.safeParse(invalid).success).toBe(false);
+    expect(buildAutoArmDraft(invalid, invalid.preview, 30)).toBeNull();
+    const post = vi.spyOn(http, "post").mockResolvedValue({ data: { sessionId, startedAt: observedAt } });
+    const body = { ...creatorWide.preview, autoDetectLive: true };
+    const request = { expectedCampaignId: body.campaignId, expectedBudgetMinor: body.currentBudgetMinor, expectedPolicyRevision: body.policyRevision,
+      expectedLiveSessionId: body.liveSessionId, evidenceMode: VERIFIED_ROOM_SPEND_TREND, autoDetectLive: true, keepAutoAcrossRooms: true,
+      followCampaigns: true, nativeAutoOff: true, noConcurrentChanges: true } as const;
+    await expect(armBudgetAutoContinuous(clientId, { ...request, keepAutoAcrossRooms: undefined })).rejects.toThrow();
+    await expect(armBudgetAutoContinuous(clientId, request)).resolves.toMatchObject({ sessionId });
+    expect(post.mock.calls).toEqual([[ `/automation/budget/${clientId}/auto/arm`, request ]]);
+  });
+
+  it("offers a separate exact one-time upgrade to the owner without writing on render", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const post = vi.spyOn(http, "post");
+    const permitted = { ...enabled, canEnableCampaignFollow: true };
+    expect(budgetAutoStatusSchema.safeParse(permitted).success).toBe(true);
+    expect(autoCampaignFollowSession(permitted, clientId)).toBe(sessionId);
+    expect(autoCampaignFollowSession(permitted, BUBPA_CAP_CLIENT_ID)).toBeNull();
+    expect(autoCampaignFollowSession({ ...permitted, canStop: false }, clientId)).toBeNull();
+    expect(autoCampaignFollowSession({ ...permitted, continuousSession: { ...enabled.continuousSession, status: "SENDING" } }, clientId)).toBeNull();
+    expect(budgetAutoStatusSchema.safeParse({ ...permitted, canStop: false }).success).toBe(false);
+    expect(budgetAutoStatusSchema.safeParse({ ...permitted, continuousSession: { ...enabled.continuousSession, followCampaigns: true } }).success).toBe(false);
+    const controls = (data: BudgetAutoStatus, dataUpdatedAt: number) => renderToStaticMarkup(<AutoBudgetControls
+      data={data} campaignId={null} clientId={clientId} dataUpdatedAt={dataUpdatedAt} refresh={async () => null} />);
+    expect(controls(permitted, now)).toContain(">ให้ Auto ตามแคมเปญใหม่</button>");
+    expect(controls(permitted, now)).not.toContain("ยืนยันให้ Auto ตามแคมเปญใหม่");
+    expect(controls(permitted, now - 46_000)).toMatch(/<button[^>]*disabled=""[^>]*>ให้ Auto ตามแคมเปญใหม่<\/button>/);
+    expect(controls(enabled, now)).not.toContain(">ให้ Auto ตามแคมเปญใหม่</button>");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("uses the exact protected session endpoint and rejects malformed and unknown-scope requests", async () => {
+    const post = vi.spyOn(http, "post").mockResolvedValue({ data: { following: true } });
+    await expect(enableBudgetAutoCampaignFollow("unknown" as BudgetCapClientId, sessionId)).rejects.toThrow();
+    await expect(enableBudgetAutoCampaignFollow(clientId, "not-a-session")).rejects.toThrow();
+    await expect(enableBudgetAutoCampaignFollow(clientId, sessionId)).resolves.toEqual({ following: true });
+    await expect(enableBudgetAutoCampaignFollow(PILOT_BUDGET_CLIENT_ID, sessionId)).resolves.toEqual({ following: true });
+    expect(post.mock.calls).toEqual([
+      [`/automation/budget/${clientId}/auto/follow`, { sessionId, acknowledgedCampaignFollow: true }],
+      ["/automation/budget/auto/follow", { sessionId, acknowledgedCampaignFollow: true }],
+    ]);
+  });
+
+  it("shows grandfathered guidance only on legacy sessions, and verified movement only on followers", () => {
+    const legacyStatus = renderToStaticMarkup(<AutoBudgetStatusBody data={enabled} campaignId={null} now={now} />);
+    expect(legacyStatus).toContain("กดหยุด Auto ของแคมเปญเดิมก่อน");
+    const follower = { ...enabled, continuousSession: { ...enabled.continuousSession, followCampaigns: true,
+      campaignId: campaignChange.currentCampaignId, previousCampaignId: campaignChange.previousCampaignId, campaignMovedAt: observedAt }
+    } satisfies BudgetAutoStatus;
+    expect(budgetAutoStatusSchema.safeParse(follower).success).toBe(true);
+    expect(budgetAutoStatusSchema.safeParse({ ...enabled, continuousSession: { ...follower.continuousSession, followCampaigns: undefined } }).success).toBe(false);
+    expect(budgetAutoStatusSchema.safeParse({ ...enabled, continuousSession: { ...follower.continuousSession, campaignMovedAt: undefined } }).success).toBe(false);
+    const html = renderToStaticMarkup(<AutoBudgetStatusBody data={follower} campaignId={null} now={now} />);
+    expect(html).toContain("ตามแคมเปญใหม่ของ Creator");
+    expect(html).toContain("แคมเปญที่ Auto ติดตาม:");
+    expect(html).toContain("ไม่ต้องปิดแล้วเปิด Auto ใหม่");
+    expect(html).not.toContain("กดหยุด Auto ของแคมเปญเดิมก่อน");
+  });
+});
 
 describe("account settings Auto evidence",()=>{
   const clientId=ALLMARS77_CAP_CLIENT_ID;

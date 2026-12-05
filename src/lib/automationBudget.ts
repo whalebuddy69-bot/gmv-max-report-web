@@ -12,6 +12,10 @@ const bahtNumber = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
 export const persistentAutoHoldText = new Map([
   ["CAMPAIGN_NOT_VISIBLE", "ยังไม่พบแคมเปญเดิม"],
   ["CAMPAIGN_CHANGED", "พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม"],
+  ["CAMPAIGN_FOLLOW_WAITING", "กำลังตรวจแคมเปญใหม่ก่อนย้าย"],
+  ["CAMPAIGN_FOLLOW_WAITING_OLD", "ยังยืนยันไม่ได้ว่าแคมเปญเดิมหยุดแล้ว"],
+  ["CAMPAIGN_FOLLOW_AMBIGUOUS", "ยังยืนยันแคมเปญใหม่ที่เข้าเงื่อนไขเพียงรายการเดียวไม่ได้"],
+  ["CAMPAIGN_FOLLOW_POLICY_PINNED", "สิทธิ์ปรับงบยังจำกัดเฉพาะแคมเปญเดิม"],
   ["CAMPAIGN_SETTINGS_CHANGED", "การตั้งค่าแคมเปญเปลี่ยนและยังยืนยันไม่ได้"],
   ["AUTO_BASELINE_REVIEW", "ยังยืนยันค่าตั้งต้นของรอบเดิมไม่ได้"],
   ["CAP_REACHED", "เพิ่มตามสูตรแล้วจะเกินเพดานงบ"],

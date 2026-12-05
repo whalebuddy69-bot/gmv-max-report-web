@@ -93,6 +93,7 @@ const autoPreviewSchema = z.object({
   autoDetectLive: z.literal(true).optional(),
   allowExhaustedRecovery: z.literal(true).optional(),
   keepAutoAcrossRooms: z.literal(true).optional(),
+  followCampaigns: z.literal(true).optional(),
   currentBudgetMinor: positiveMinor,
   spendMinor: z.number().int().safe().nonnegative().nullable(),
   thresholdMinor: positiveMinor,
@@ -121,12 +122,17 @@ export const budgetAutoStatusSchema = z.object({
     autoDetectLive: z.literal(true).optional(),
     allowExhaustedRecovery: z.literal(true).optional(),
     keepAutoAcrossRooms: z.literal(true).optional(),
+    followCampaigns: z.literal(true).optional(),
+    campaignId: tiktokNumericId.optional(),
+    previousCampaignId: tiktokNumericId.optional(),
+    campaignMovedAt: instant.optional(),
   }).nullable().optional(),
   preview: autoPreviewSchema.nullable(),
   blockers: z.array(autoStatusCode).max(24),
   campaignChange: z.object({ previousCampaignId: tiktokNumericId, currentCampaignId: tiktokNumericId }).strict().optional(),
   canArm: z.boolean().optional(),
   canStop: z.boolean().optional(),
+  canEnableCampaignFollow: z.boolean().optional(),
 }).refine((value) => (!requiresVerifiedRoomSpendTrendAuto(value.clientId) && value.evidenceMode !== VERIFIED_ROOM_SPEND_TREND) ||
   (value.strategy === "continuous" && value.grant === null),
   "this Creator requires continuous Auto")
@@ -161,6 +167,25 @@ export const budgetAutoStatusSchema = z.object({
     "exhausted budget recovery requires LIVE detection authorization")
   .refine((value) => value.continuousSession?.keepAutoAcrossRooms !== true || value.continuousSession.autoDetectLive === true,
     "keeping Auto across rooms requires LIVE detection authorization")
+  .refine((value) => value.preview?.followCampaigns !== true || (value.evidenceMode === VERIFIED_ROOM_SPEND_TREND &&
+    value.preview.autoDetectLive === true && value.preview.keepAutoAcrossRooms === true),
+    "campaign follow preview requires persistent scoped Auto")
+  .refine((value) => value.continuousSession?.followCampaigns !== true || (value.continuousSession.autoDetectLive === true &&
+    value.continuousSession.keepAutoAcrossRooms === true),
+    "campaign follow session requires persistent scoped Auto")
+  .refine((value) => {
+    const session = value.continuousSession;
+    if (!session) return true;
+    if (session.followCampaigns !== true) return !session.campaignId && !session.previousCampaignId && !session.campaignMovedAt;
+    if (!session.previousCampaignId && !session.campaignMovedAt) return true;
+    return !!session.campaignId && !!session.previousCampaignId && session.previousCampaignId !== session.campaignId &&
+      !!session.campaignMovedAt && Date.parse(session.campaignMovedAt) >= Date.parse(session.startedAt);
+  }, "campaign movement must describe a verified follower and distinct campaigns")
+  .refine((value) => value.canEnableCampaignFollow !== true || (value.mode === "live" && value.strategy === "continuous" &&
+    value.evidenceMode === VERIFIED_ROOM_SPEND_TREND && value.canStop === true && value.canArm !== true &&
+    value.continuousSession?.status === "ARMED" && value.continuousSession.autoDetectLive === true &&
+    value.continuousSession.keepAutoAcrossRooms === true && value.continuousSession.followCampaigns !== true),
+    "enabling campaign follow requires an active scoped Auto session")
   .refine((value) => !value.campaignChange || (supportsAutoWaitingForLive(value.clientId) && value.strategy === "continuous" &&
     value.campaignChange.previousCampaignId !== value.campaignChange.currentCampaignId &&
     value.blockers.includes("CAMPAIGN_CHANGED") && value.canArm !== true),
@@ -180,14 +205,17 @@ const budgetAutoVerifiedRoomSpendTrendArmInputSchema = budgetAutoVerifiedContinu
   evidenceMode: z.literal(VERIFIED_ROOM_SPEND_TREND), expectedLiveSessionId: tiktokNumericId.nullable(), autoDetectLive: z.literal(true).optional(),
   allowExhaustedRecovery: z.literal(true).optional(),
   keepAutoAcrossRooms: z.literal(true).optional(),
+  followCampaigns: z.literal(true).optional(),
 }).refine((value) => value.allowExhaustedRecovery !== true || value.autoDetectLive === true, "exhausted budget recovery requires LIVE detection authorization")
-  .refine((value) => value.keepAutoAcrossRooms !== true || value.autoDetectLive === true, "keeping Auto across rooms requires LIVE detection authorization");
+  .refine((value) => value.keepAutoAcrossRooms !== true || value.autoDetectLive === true, "keeping Auto across rooms requires LIVE detection authorization")
+  .refine((value) => value.followCampaigns !== true || (value.keepAutoAcrossRooms === true && value.autoDetectLive === true), "campaign follow requires persistent scoped Auto");
 const budgetAutoSpendTrendArmInputSchema = budgetAutoExactArmInputSchema.extend({ evidenceMode: z.literal("spend-trend") });
 const budgetAutoPpanContinuousArmInputSchema = z.union([budgetAutoVerifiedContinuousArmInputSchema, budgetAutoSpendTrendArmInputSchema]);
 const budgetAutoArmInputSchema = budgetAutoBaseArmInputSchema.extend({ durationMinutes: z.number().int().min(10).max(120) });
 const budgetAutoArmResultSchema = z.object({ grantId: operationId, expiresAt: instant });
 const budgetAutoContinuousArmResultSchema = z.object({ sessionId: operationId, startedAt: instant });
 const budgetAutoStopResultSchema = z.object({ stopped: z.boolean() });
+const budgetAutoFollowResultSchema = z.object({ following: z.literal(true) });
 
 export const budgetPreparationSchema = z.object({
   operationId,
@@ -305,6 +333,16 @@ export function stopBudgetAutoContinuous(clientId: BudgetCapClientId, sessionId:
   return request(budgetAutoStopResultSchema, "Continuous Auto stop", () => {
     if (!isContinuousBudgetClientId(clientId)) throw new Error("Invalid continuous Auto scope");
     return http.post(`${budgetPath(clientId)}/auto/stop`, { sessionId: operationId.parse(sessionId) });
+  });
+}
+
+/** Explicit authorization for the existing owned Auto session, not a re-arm or budget write. */
+export function enableBudgetAutoCampaignFollow(clientId: BudgetCapClientId, sessionId: string) {
+  return request(budgetAutoFollowResultSchema, "Continuous Auto campaign follow", () => {
+    if (!isContinuousBudgetClientId(clientId)) throw new Error("Invalid continuous Auto scope");
+    return http.post(`${budgetPath(clientId)}/auto/follow`, {
+      sessionId: operationId.parse(sessionId), acknowledgedCampaignFollow: true,
+    });
   });
 }
 
