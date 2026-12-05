@@ -1,7 +1,7 @@
 import { isMonitoringOnlyCreator, type AutomationClient, type AutomationPerformance } from "@/api/automation";
 import { supportsAutoWaitingForLive, VERIFIED_ROOM_SPEND_TREND, type BudgetAutoStatus, type BudgetCapStatus } from "@/api/automationBudget";
 import { creatorRowPerformance, isFreshAutomationClient, totalForReturnedHours } from "@/lib/automation";
-import { isPersistentAutoSession, persistentAutoHoldReason } from "@/lib/automationBudget";
+import { isPersistentAutoSession, persistentAutoFollowProgress, persistentAutoHoldReason } from "@/lib/automationBudget";
 import type { BudgetReadIssue } from "@/lib/automationBudgetRead";
 
 export type CreatorOverviewRow = {
@@ -14,7 +14,7 @@ export type CreatorOverviewRow = {
   active: boolean | null;
   campaignName: string | null;
   scheduleTime: { startAt: string; endAt: string | null } | null;
-  autoBudget: "on" | "off" | "pending" | "blocked" | "waiting-for-live" | "detecting-live" | "persistent-wait" | "persistent-paused" | null;
+  autoBudget: "on" | "off" | "pending" | "blocked" | "waiting-for-live" | "detecting-live" | "campaign-follow" | "persistent-wait" | "persistent-paused" | null;
   autoReadIssue?: BudgetReadIssue;
   capReadIssue?: BudgetReadIssue;
   autoHoldReason?: string;
@@ -70,6 +70,7 @@ export function buildCreatorOverviewRow(client: AutomationClient, source: {
   const autoHoldReason = auto ? persistentAutoHoldReason(auto) : null;
   const paused = auto && isPersistentAutoSession(auto) && (auto.overviewState === "blocked" ||
     (auto.overviewState === "on" && autoHoldReason !== null));
+  const following = auto?.overviewState === "on" && persistentAutoFollowProgress(auto) === "following";
   const waitingForLive = auto?.overviewState === "on" && auto.mode === "live" && auto.strategy === "continuous"
     && auto.evidenceMode === VERIFIED_ROOM_SPEND_TREND && supportsAutoWaitingForLive(client.clientId)
     && auto.continuousSession?.status === "ARMED" && auto.continuousSession.waitingForLive === true;
@@ -85,7 +86,7 @@ export function buildCreatorOverviewRow(client: AutomationClient, source: {
     active: fresh ? campaign !== null : null,
     campaignName: campaign?.campaignName ?? null,
     scheduleTime: campaign?.scheduleStartAt ? { startAt: campaign.scheduleStartAt, endAt: campaign.scheduleEndAt ?? null } : null,
-    autoBudget: paused ? "persistent-paused" : waitingForLive ? waitingAuto : auto?.overviewState ?? null,
+    autoBudget: paused ? "persistent-paused" : following ? "campaign-follow" : waitingForLive ? waitingAuto : auto?.overviewState ?? null,
     ...(!monitoringOnly && source.autoReadIssue ? { autoReadIssue: source.autoReadIssue } : {}),
     ...(!monitoringOnly && source.capReadIssue ? { capReadIssue: source.capReadIssue } : {}),
     ...(autoHoldReason ? { autoHoldReason } : {}),

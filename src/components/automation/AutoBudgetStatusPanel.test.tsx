@@ -121,6 +121,51 @@ describe("Creator-wide Auto campaign follow", () => {
     expect(html).toContain("ไม่ต้องปิดแล้วเปิด Auto ใหม่");
     expect(html).not.toContain("กดหยุด Auto ของแคมเปญเดิมก่อน");
   });
+
+  it("shows an automatic handoff as ON, without a checkbox, stop/restart instruction, or request on render", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const post = vi.spyOn(http, "post");
+    const follower = { ...enabled, blockers: ["CAMPAIGN_FOLLOW_WAITING"], overviewState: "on",
+      continuousSession: { ...enabled.continuousSession, campaignId: campaignChange.previousCampaignId,
+        followCampaigns: true, reason: "CAMPAIGN_FOLLOW_WAITING" }
+    } satisfies BudgetAutoStatus;
+    const data = budgetAutoStatusSchema.parse(follower);
+    const controls = (value: BudgetAutoStatus) => renderToStaticMarkup(<AutoBudgetControls
+      data={value} campaignId={campaignChange.currentCampaignId} clientId={clientId} dataUpdatedAt={now}
+      refresh={async () => null} variant="campaign-form" />);
+    const row = controls(data);
+    expect(row).toContain("เปิดอยู่ · กำลังตามแคมเปญใหม่");
+    expect(row).toMatch(/role="switch" aria-checked="true"/);
+    expect(row).not.toContain("เปิดอยู่ · พัก:");
+    expect(row).not.toContain(">ให้ Auto ตามแคมเปญใหม่</button>");
+    const body = renderToStaticMarkup(<AutoBudgetStatusBody data={data} campaignId={null} now={now} />);
+    expect(body).toContain("ไม่ต้องปิดแล้วเปิด Auto ใหม่");
+    expect(body).not.toContain("พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม");
+    expect(body).not.toContain("เหตุผลที่ยังไม่เพิ่มงบอัตโนมัติ");
+    expect(controls({ ...data, blockers: ["CAMPAIGN_CHANGED", "CAMPAIGN_FOLLOW_WAITING"] }))
+      .toContain("เปิดอยู่ · กำลังตามแคมเปญใหม่");
+    expect(controls({ ...data, campaignChange: undefined, blockers: [],
+      continuousSession: { ...follower.continuousSession, reason: "CAMPAIGN_FOLLOW_MOVED" } }))
+      .toContain("เปิดอยู่ · ตามแคมเปญใหม่แล้ว");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["CAMPAIGN_FOLLOW_WAITING_OLD", "ยังยืนยันไม่ได้ว่าแคมเปญเดิมหยุดแล้ว"],
+    ["CAMPAIGN_FOLLOW_POLICY_PINNED", "สิทธิ์ปรับงบยังจำกัดเฉพาะแคมเปญเดิม"],
+    ["WRITE_LOCKED", "มีรายการปรับงบที่ยังต้องตรวจผล"],
+    ["OUTCOME_UNKNOWN", "ยังยืนยันผลการปรับงบรอบก่อนไม่ได้"],
+  ])("keeps the actual %s reason visible instead of the generic handoff", (reason, explanation) => {
+    const data = budgetAutoStatusSchema.parse({
+      ...enabled, blockers: ["CAMPAIGN_FOLLOW_WAITING"],
+      continuousSession: { ...enabled.continuousSession, followCampaigns: true, reason },
+    });
+    const row = renderToStaticMarkup(<AutoBudgetControls data={data}
+      campaignId={campaignChange.currentCampaignId} clientId={clientId}
+      dataUpdatedAt={now} refresh={async () => null} variant="campaign-form" />);
+    expect(row).toContain(`เปิดอยู่ · พัก: ${explanation}`);
+    expect(row).not.toContain("เปิดอยู่ · กำลังตามแคมเปญใหม่");
+  });
 });
 
 describe("account settings Auto evidence",()=>{

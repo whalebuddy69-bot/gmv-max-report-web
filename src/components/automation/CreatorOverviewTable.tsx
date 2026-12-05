@@ -4,6 +4,7 @@ import type { AutomationCampaignToday } from "@/api/automationCampaignsToday";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BANGKOK } from "@/lib/automation";
+import { campaignFollowWaitingLabel } from "@/lib/automationBudget";
 import { budgetReadLastTime, type BudgetReadIssue } from "@/lib/automationBudgetRead";
 import type { CreatorOverviewRow } from "@/lib/creatorOverview";
 import { formatValue } from "@/lib/format";
@@ -50,6 +51,7 @@ const autoStates = {
   pending: { order: 2, label: "กำลังตรวจสอบ", variant: "warning" },
   "waiting-for-live": { order: 3, label: "เปิดแล้ว · รอ LIVE ใหม่", variant: "outline" },
   "detecting-live": { order: 3, label: "เปิดแล้ว · กำลังตรวจหาห้อง LIVE", variant: "outline" },
+  "campaign-follow": { order: 3, label: campaignFollowWaitingLabel, variant: "success" },
   "persistent-wait": { order: 3, label: "เปิดอยู่ · รอห้อง LIVE", variant: "outline" },
   "persistent-paused": { order: 3, label: "เปิดอยู่ · พักการเพิ่มงบ", variant: "warning" },
   on: { order: 3, label: "เปิด", variant: "success" },

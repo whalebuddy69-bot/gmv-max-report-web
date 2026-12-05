@@ -188,7 +188,8 @@ export const budgetAutoStatusSchema = z.object({
     "enabling campaign follow requires an active scoped Auto session")
   .refine((value) => !value.campaignChange || (supportsAutoWaitingForLive(value.clientId) && value.strategy === "continuous" &&
     value.campaignChange.previousCampaignId !== value.campaignChange.currentCampaignId &&
-    value.blockers.includes("CAMPAIGN_CHANGED") && value.canArm !== true),
+    (value.blockers.includes("CAMPAIGN_CHANGED") || (value.continuousSession?.followCampaigns === true &&
+      value.blockers.includes("CAMPAIGN_FOLLOW_WAITING"))) && value.canArm !== true),
     "changed campaign evidence must hold scoped Auto");
 
 const budgetAutoExactArmInputSchema = z.object({

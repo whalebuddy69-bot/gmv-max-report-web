@@ -12,7 +12,6 @@ const bahtNumber = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 0 });
 export const persistentAutoHoldText = new Map([
   ["CAMPAIGN_NOT_VISIBLE", "ยังไม่พบแคมเปญเดิม"],
   ["CAMPAIGN_CHANGED", "พบแคมเปญใหม่ แต่ Auto ยังผูกกับแคมเปญเดิม"],
-  ["CAMPAIGN_FOLLOW_WAITING", "กำลังตรวจแคมเปญใหม่ก่อนย้าย"],
   ["CAMPAIGN_FOLLOW_WAITING_OLD", "ยังยืนยันไม่ได้ว่าแคมเปญเดิมหยุดแล้ว"],
   ["CAMPAIGN_FOLLOW_AMBIGUOUS", "ยังยืนยันแคมเปญใหม่ที่เข้าเงื่อนไขเพียงรายการเดียวไม่ได้"],
   ["CAMPAIGN_FOLLOW_POLICY_PINNED", "สิทธิ์ปรับงบยังจำกัดเฉพาะแคมเปญเดิม"],
@@ -25,6 +24,7 @@ export const persistentAutoHoldText = new Map([
   ["TARGET_UNAVAILABLE", "ยังคำนวณงบใหม่ที่ปลอดภัยตามเงื่อนไขไม่ได้"],
   ["SCHEDULED_TARGET_NOT_EXACT", "งบปัจจุบันคำนวณยอดเพิ่ม 20% ไม่ลงตัวในหน่วยสตางค์"],
   ["WRITE_LOCKED", "มีรายการปรับงบที่ยังต้องตรวจผล"],
+  ["OUTCOME_UNKNOWN", "ยังยืนยันผลการปรับงบรอบก่อนไม่ได้"],
   ["LINE_NOT_READY", "ยังไม่พร้อมส่งแจ้งเตือนทาง LINE"],
   ["LEGACY_BUSY", "ระบบ Auto เดิมกำลังทำงานอยู่"],
   ["NATIVE_AUTO_CONFLICT", "พบว่า Auto Budget ของ TikTok เปิดอยู่หรือข้อมูลขัดกัน"],
@@ -36,6 +36,14 @@ export const persistentAutoHoldText = new Map([
   ["TARGET_BELOW_SPEND", "งบใหม่ตามสูตรยังไม่สูงกว่ายอดใช้ล่าสุด"],
   ["AUTO_DISABLED", "ระบบยังไม่เพิ่มงบ"],
 ]);
+
+export const campaignFollowWaitingLabel = "เปิดอยู่ · กำลังตามแคมเปญใหม่";
+export const campaignFollowMovedLabel = "เปิดอยู่ · ตามแคมเปญใหม่แล้ว";
+
+export function isCampaignFollowProgressCode(data: BudgetAutoStatus, code: string): boolean {
+  return data.continuousSession?.followCampaigns === true &&
+    (code === "CAMPAIGN_CHANGED" || code === "CAMPAIGN_FOLLOW_WAITING" || code === "CAMPAIGN_FOLLOW_MOVED");
+}
 
 export function isPersistentAutoSession(data: BudgetAutoStatus): boolean {
   const session = data.continuousSession;
@@ -50,12 +58,28 @@ export function persistentAutoHoldReason(data: BudgetAutoStatus): string | null 
   if (session?.status !== "ARMED" || !isPersistentAutoSession(data)) return null;
   if (data.mode !== "live") return "ระบบยังไม่เพิ่มงบ";
   for (const code of [...data.blockers, session.reason]) {
-    if (!code) continue;
+    if (!code || isCampaignFollowProgressCode(data, code)) continue;
     const reason = persistentAutoHoldText.get(code);
     if (reason) return reason;
     if (code === "LIVE_DELIVERY_UNVERIFIED" && session.waitingForLive !== true) return "ยังยืนยันห้อง LIVE เดิมไม่ได้";
   }
   return null;
+}
+
+/** A normal handoff is still ON. Never override a real hold or an in-flight/unknown write. */
+export function persistentAutoFollowProgress(data: BudgetAutoStatus): "following" | "moved" | null {
+  const session = data.continuousSession;
+  if (session?.status !== "ARMED" || session.followCampaigns !== true || data.mode !== "live" ||
+    (data.overviewState != null && data.overviewState !== "on") ||
+    !isPersistentAutoSession(data) || persistentAutoHoldReason(data)) return null;
+  const reasons = [...data.blockers, session.reason];
+  if (data.campaignChange || reasons.includes("CAMPAIGN_CHANGED") || reasons.includes("CAMPAIGN_FOLLOW_WAITING")) return "following";
+  return reasons.includes("CAMPAIGN_FOLLOW_MOVED") ? "moved" : null;
+}
+
+export function persistentAutoFollowLabel(data: BudgetAutoStatus): string | null {
+  const progress = persistentAutoFollowProgress(data);
+  return progress === "following" ? campaignFollowWaitingLabel : progress === "moved" ? campaignFollowMovedLabel : null;
 }
 
 export function formatBudgetBaht(minor: number): string {

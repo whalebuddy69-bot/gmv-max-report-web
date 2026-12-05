@@ -90,6 +90,19 @@ describe("Creator overview data", () => {
     expect(buildCreatorOverviewRow(scoped, { auto: { ...live, continuousSession: { ...session, reason: "BELOW_THRESHOLD" } } }, now).autoBudget).toBe("on");
   });
 
+  it("distinguishes an ongoing automatic campaign handoff from a real write hold", () => {
+    const clientId = "ashopbytheta";
+    const scoped = { ...client, clientId };
+    const session = { ...auto.continuousSession!, autoDetectLive: true, keepAutoAcrossRooms: true, followCampaigns: true } as const;
+    const following = { ...auto, clientId, evidenceMode: "verified-room-spend-trend", blockers: ["CAMPAIGN_FOLLOW_WAITING"],
+      continuousSession: { ...session, waitingForLive: true, reason: "CAMPAIGN_FOLLOW_WAITING" } } satisfies BudgetAutoStatus;
+    expect(buildCreatorOverviewRow(scoped, { auto: following }, now)).toMatchObject({ autoBudget: "campaign-follow" });
+    expect(buildCreatorOverviewRow(scoped, { auto: { ...following, continuousSession: { ...session, reason: "WRITE_LOCKED" } } }, now))
+      .toMatchObject({ autoBudget: "persistent-paused", autoHoldReason: "มีรายการปรับงบที่ยังต้องตรวจผล" });
+    expect(buildCreatorOverviewRow(scoped, { auto: { ...following, overviewState: "blocked",
+      continuousSession: { ...session, status: "BLOCKED", reason: "OUTCOME_UNKNOWN" } } }, now)).toMatchObject({ autoBudget: "persistent-paused" });
+  });
+
   it("weights costs using only matched source pairs, includes zero-count cost, and exposes partial coverage", () => {
     const a = buildCreatorOverviewRow(client, { performance }, now);
     const totals = summarizeCreatorOverview([

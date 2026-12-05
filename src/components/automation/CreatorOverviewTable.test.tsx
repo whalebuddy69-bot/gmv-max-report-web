@@ -70,6 +70,11 @@ describe("Creator overview sorting", () => {
 });
 
 describe("Creator overview table", () => {
+  it("labels the confirmed automatic campaign handoff as ON", () => {
+    const html = renderToStaticMarkup(<CreatorOverviewTable rows={[{ ...base, autoBudget: "campaign-follow" }]} {...collapsed} />);
+    expect(html).toContain("เปิดอยู่ · กำลังตามแคมเปญใหม่");
+    expect(html).not.toContain("พักการเพิ่มงบ");
+  });
   it("marks the last read Auto hold and cap as read-only when the next read fails", () => {
     const capReadIssue = { message: "ติดต่อบริการตรวจสถานะไม่ได้ชั่วคราว", label: "อ่านไม่สำเร็จ", lastReadAt: Date.parse("2026-11-08T07:00:00Z") };
     const autoReadIssue = { ...capReadIssue, message: "มีคำขอตรวจสถานะพร้อมกันมากเกินไป", label: "เกินโควตารอบอ่าน" };
