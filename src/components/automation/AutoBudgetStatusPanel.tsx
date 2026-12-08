@@ -689,6 +689,11 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
   const pendingText = query.isPending ? "กำลังตรวจสถานะ Auto…" : `ยังอ่านสถานะ Auto ไม่ได้${cached.issue ? ` · ${cached.issue.message}` : ""}`;
   const summarySession = readCompactSummary && query.isSuccess ? query.data.continuousSession : null;
   const toggleDetails = () => setShowDetails((open) => !open);
+  const offerMyushopRecovery = clientId === MYUSHOP_CAP_CLIENT_ID && (compact || resolveCampaignFromStatus) &&
+    !budgetReadAccessDenied(query.error);
+  const hasUnresolvedBudget = data?.overviewState === "blocked" || data?.continuousSession?.status === "BLOCKED" ||
+    data?.continuousSession?.reason === "OUTCOME_UNKNOWN" || data?.blockers.includes("WRITE_LOCKED") ||
+    data?.preview?.status === "POLICY_LOCKED";
   const controls = data && <AutoBudgetControls key={`${userId}:${clientId}:${effectiveCampaignId ?? "none"}`} data={data} clientId={clientId}
     campaignId={effectiveCampaignId} dataUpdatedAt={query.dataUpdatedAt} refresh={query.refetch} refreshing={query.isFetching} variant={variant} blockAutoStart={blockAutoStart}
     requirePersistentAuto={resolveCampaignFromStatus}
@@ -703,6 +708,8 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
       status={<span role="status">{pendingText}</span>} controlsId={detailsId} expanded={showDetails} onToggle={toggleDetails} />}
     {lastStatus}
     {query.isError && refresh}
+    {offerMyushopRecovery && hasUnresolvedBudget && !showDetails && <Button type="button" variant="ghost" size="sm"
+      className="mb-1 min-h-9 px-1.5 text-xs" aria-controls={detailsId} onClick={() => setShowDetails(true)}>ตรวจรายการปรับงบเดิม</Button>}
     <AutomationDisclosureBody id={detailsId} expanded={showDetails} className="space-y-1.5 text-xs text-muted-foreground">
         <p>ใช้ถึง 80% → เพิ่มงบ 20% เมื่อผ่านเพดานและเงื่อนไขความปลอดภัย</p>
         <p>ยอดใช้จากรายงานอาจล่าช้า และไม่ได้ยืนยันว่ากำลังไลฟ์อยู่</p>
@@ -715,6 +722,7 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
               <p>{legacyRoomGuidance}</p></>
             : <p>เปิด Auto ได้จากหน้าแก้ไขของแคมเปญที่เปิดอยู่และยังไม่หมดเวลา เปิดรอก่อนเริ่ม LIVE ได้</p>
           : data && <AutoBudgetStatusBody data={data} campaignId={displayCampaignId} now={now} />}
+        {offerMyushopRecovery && <MyushopBudgetRecovery userId={userId} />}
         {extraDetails}
     </AutomationDisclosureBody>
   </section>;
@@ -732,6 +740,6 @@ export function AutoBudgetStatusPanel({ clientId, userId, campaignId, variant = 
       : <><p role="status" className="mt-2 text-xs text-muted-foreground">{pendingText}</p>
         {lastStatus}
         {(query.isError || (resolveCampaignFromStatus && !query.isPending)) && refresh}</>}
-    {resolveCampaignFromStatus && clientId === MYUSHOP_CAP_CLIENT_ID && !budgetReadAccessDenied(query.error) && <MyushopBudgetRecovery userId={userId} />}
+    {offerMyushopRecovery && <MyushopBudgetRecovery userId={userId} />}
   </section>;
 }

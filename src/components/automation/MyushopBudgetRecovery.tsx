@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { MYUSHOP_CAP_CLIENT_ID } from "@/api/automationBudget";
 import { confirmMyushopRecovery, fetchMyushopRecoveryStatus, type MyushopRecoveryStatus, type MyushopRecoveryTuple } from "@/api/myushopBudgetRecovery";
@@ -47,8 +47,19 @@ export function MyushopBudgetRecoveryDetails({ userId }: { userId: number }) {
   const [pending, setPending] = useState(false);
   const [mustCheck, setMustCheck] = useState(false);
   const [notice, setNotice] = useState("");
+  const [expiredRead, setExpiredRead] = useState<number | null>(null);
 
   const data = query.isSuccess ? query.data : undefined;
+  const reviewable = data?.state === "AVAILABLE" || data?.state === "STAGED";
+  const readAt = query.dataUpdatedAt;
+  useEffect(() => {
+    if (!reviewable || readAt <= 0) return;
+    const remaining = readAt + maxReviewAge + 1 - Date.now();
+    if (remaining <= 0) return;
+    const timeout = window.setTimeout(() => setExpiredRead(readAt), remaining);
+    return () => window.clearTimeout(timeout);
+  }, [reviewable, readAt]);
+  const expired = reviewable && (expiredRead === readAt || Date.now() - readAt > maxReviewAge);
   const ready = currentMyushopRecovery(data, query.dataUpdatedAt, Date.now(), attempted.current);
   const checked = ready !== null && acknowledged !== null && acknowledged.readAt === query.dataUpdatedAt &&
     sameMyushopRecovery(ready, acknowledged.tuple);
@@ -112,6 +123,7 @@ export function MyushopBudgetRecoveryDetails({ userId }: { userId: number }) {
           <dt>Campaign ID เดิม</dt><dd className="break-all font-mono">{data.oldCampaignId}</dd>
           <dt>Campaign ID ใหม่</dt><dd className="break-all font-mono">{data.newCampaignId}</dd>
         </dl>
+        {expired && <p role="status">ข้อมูลตรวจสอบหมดอายุ · กดตรวจสถานะการกู้คืนล่าสุดก่อนรับทราบอีกครั้ง</p>}
         <label htmlFor={checkboxId} className="flex items-start gap-2">
           <input id={checkboxId} type="checkbox" className="mt-0.5 accent-primary"
             disabled={ready === null || mustCheck || pending || query.isFetching}
@@ -131,11 +143,11 @@ export function MyushopBudgetRecoveryDetails({ userId }: { userId: number }) {
   </div>;
 }
 
-/** Only mounted from Myushop's lazy account-level Auto panel. */
+/** The caller already lazy-mounts this inside Myushop's open Auto controls. */
 export function MyushopBudgetRecovery({ userId }: { userId: number }) {
-  const [open, setOpen] = useState(false);
-  return <details className="mt-3 rounded-md border px-2.5" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className="min-h-9 cursor-pointer py-2 text-xs font-medium">ตรวจรายการปรับงบเดิม</summary>
-    {open && <MyushopBudgetRecoveryDetails userId={userId} />}
-  </details>;
+  const heading = useId();
+  return <section aria-labelledby={heading} className="mt-3 rounded-md border px-2.5 text-foreground">
+    <h4 id={heading} className="py-2 text-xs font-medium">ตรวจรายการปรับงบเดิม</h4>
+    <MyushopBudgetRecoveryDetails userId={userId} />
+  </section>;
 }

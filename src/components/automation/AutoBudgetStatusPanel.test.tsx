@@ -6,6 +6,7 @@ import { armBudgetAuto, armBudgetAutoContinuous, armPpanBudgetAutoContinuous, AS
 import { ApiError, http } from "@/api/client";
 import { ALLMARS77_CAP_CLIENT_ID, enableBudgetAutoCampaignFollow, LUCKYANDRICH59_CAP_CLIENT_ID } from "@/api/automationBudget";
 import { AutoBudgetControls, AutoBudgetStatusBody, AutoBudgetStatusPanel, autoCampaignFollowSession, autoFormSwitchState, buildAutoArmDraft, getAutoArmPreview, matchesAutoArmDraft, resolveAutoPanelCampaign } from "./AutoBudgetStatusPanel";
+import { myushopRecoveryKey } from "./MyushopBudgetRecovery";
 
 const observedAt = "2026-03-06T01:00:00.000Z";
 const now = Date.parse(observedAt) + 2_000;
@@ -288,15 +289,41 @@ describe("account settings Auto evidence",()=>{
     expect(html).toContain("ตรวจสถานะ Auto ล่าสุด");
     queries.clear();
   });
-  it("offers the lazy recovery entry only in the scoped Myushop account panel", () => {
+  it("offers the direct recovery acknowledgement only inside Myushop's scoped account panel", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
     const queries = new QueryClient();
+    const recovery = { clientId: MYUSHOP_CAP_CLIENT_ID, state: "AVAILABLE", recoveryId: grantId, oldOperationId: sessionId,
+      oldCampaignId: "1880000000000001", newCampaignId: sampleNumericCampaign } as const;
+    queries.setQueryData(myushopRecoveryKey(7), recovery, { updatedAt: now });
     const render = (clientId: BudgetCapClientId, resolve = true) => renderToStaticMarkup(<QueryClientProvider client={queries}>
       <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={null} resolveCampaignFromStatus={resolve} />
     </QueryClientProvider>);
-    expect(render(MYUSHOP_CAP_CLIENT_ID)).toContain("ตรวจรายการปรับงบเดิม");
+    const visible = render(MYUSHOP_CAP_CLIENT_ID);
+    expect(visible).toContain("ตรวจรายการปรับงบเดิม");
+    expect(visible).toContain("รับทราบว่าผลของคำสั่งเดิมยังไม่ยืนยัน");
+    expect(visible).not.toContain("<details");
     expect(render(SRIHIW_CAP_CLIENT_ID)).not.toContain("ตรวจรายการปรับงบเดิม");
     expect(render(MYUSHOP_CAP_CLIENT_ID, false)).not.toContain("ตรวจรายการปรับงบเดิม");
-    expect(queries.getQueryCache().find({ queryKey: ["automation", "budget-recovery-status", 7, MYUSHOP_CAP_CLIENT_ID] })).toBeUndefined();
+    queries.clear();
+  });
+
+  it("offers a one-step recovery entry from the compact Myushop Edit panel when a budget item is unresolved", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const queries = new QueryClient();
+    const render = (clientId: BudgetCapClientId) => renderToStaticMarkup(<QueryClientProvider client={queries}>
+      <AutoBudgetStatusPanel clientId={clientId} userId={7} campaignId={sampleNumericCampaign} variant="campaign-form" />
+    </QueryClientProvider>);
+    for (const clientId of [MYUSHOP_CAP_CLIENT_ID, SRIHIW_CAP_CLIENT_ID]) {
+      queries.setQueryData(["automation", "budget-auto-status", 7, clientId, sampleNumericCampaign],
+        { ...continuous, evidenceMode: VERIFIED_ROOM_SPEND_TREND, clientId, canArm: false, preview: null, blockers: ["WRITE_LOCKED"] });
+    }
+    expect(render(MYUSHOP_CAP_CLIENT_ID)).toMatch(/<button[^>]*aria-controls="[^"]+"[^>]*>ตรวจรายการปรับงบเดิม<\/button>/);
+    expect(render(MYUSHOP_CAP_CLIENT_ID)).not.toContain("ยืนยันกู้คืนให้แคมเปญใหม่");
+    expect(render(SRIHIW_CAP_CLIENT_ID)).not.toContain("ตรวจรายการปรับงบเดิม");
+    expect(queries.getQueryCache().find({ queryKey: myushopRecoveryKey(7) })).toBeUndefined();
+    const query = queries.getQueryCache().find({ queryKey: ["automation", "budget-auto-status", 7, MYUSHOP_CAP_CLIENT_ID, sampleNumericCampaign] })!;
+    query.setState({ status: "error", errorUpdatedAt: now, error: new ApiError("denied", { code: "HTTP_ERROR", status: 403 }) });
+    expect(render(MYUSHOP_CAP_CLIENT_ID)).not.toContain("ตรวจรายการปรับงบเดิม");
     queries.clear();
   });
 });

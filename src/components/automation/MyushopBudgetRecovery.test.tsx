@@ -53,21 +53,32 @@ describe("Myushop different-campaign recovery", () => {
     }
   });
 
-  it("keeps the recovery read lazy, and an available review never POSTs on mount", () => {
+  it("shows the unchecked acknowledgement directly when the scoped recovery panel opens", () => {
     vi.spyOn(Date, "now").mockReturnValue(now);
     const queries = new QueryClient();
     const post = vi.spyOn(http, "post");
-    const collapsed = renderToStaticMarkup(<QueryClientProvider client={queries}><MyushopBudgetRecovery userId={7} /></QueryClientProvider>);
-    expect(collapsed).toContain("ตรวจรายการปรับงบเดิม");
-    expect(collapsed).not.toContain("ยืนยันกู้คืนให้แคมเปญใหม่");
-    expect(queries.getQueryCache().find({ queryKey: myushopRecoveryKey(7) })).toBeUndefined();
     queries.setQueryData(myushopRecoveryKey(7), available, { updatedAt: now });
-    const html = renderToStaticMarkup(<QueryClientProvider client={queries}><MyushopBudgetRecoveryDetails userId={7} /></QueryClientProvider>);
+    const html = renderToStaticMarkup(<QueryClientProvider client={queries}><MyushopBudgetRecovery userId={7} /></QueryClientProvider>);
+    expect(html).toContain("ตรวจรายการปรับงบเดิม");
+    expect(html).not.toContain("<details");
     expect(html).toContain(tuple.oldCampaignId);
     expect(html).toContain(tuple.newCampaignId);
     expect(html).toContain("ไม่เปิด Auto ให้เอง");
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*\/>/);
+    expect(html).not.toMatch(/<input[^>]*\schecked=""[^>]*\/>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>ยืนยันกู้คืนให้แคมเปญใหม่<\/button>/);
     expect(post).not.toHaveBeenCalled();
+    queries.clear();
+  });
+
+  it("explains why a stale acknowledgement is disabled and offers a safe refresh", () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const queries = new QueryClient();
+    queries.setQueryData(myushopRecoveryKey(7), available, { updatedAt: now - 61_000 });
+    const html = renderToStaticMarkup(<QueryClientProvider client={queries}><MyushopBudgetRecoveryDetails userId={7} /></QueryClientProvider>);
+    expect(html).toContain("ข้อมูลตรวจสอบหมดอายุ");
+    expect(html).toContain(">ตรวจสถานะการกู้คืนล่าสุด</button>");
+    expect(html).toMatch(/<input[^>]*disabled=""/);
     queries.clear();
   });
 
