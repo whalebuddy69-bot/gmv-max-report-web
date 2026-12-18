@@ -6,6 +6,7 @@ import { ApiError } from "@/api/client";
 import { fetchCustomerReading, fetchCustomers, type CustomerDirectoryRow, type CustomerReading } from "@/api/customers";
 import type { DateRange } from "@/api/performance";
 import { useAuthStore } from "@/store/authStore";
+import { CustomerPortfolioOverview } from "@/components/customers/CustomerPortfolioOverview";
 import { MonthlyTargets } from "@/components/customers/MonthlyTargets";
 import "./customers.css";
 
@@ -21,6 +22,7 @@ const today = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Bangkok" 
 const shift = (s: string, d: number) => new Date(Date.parse(s) + DAY * d).toISOString().slice(0, 10);
 const exact = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && shift(s, 0) === s;
 const valid = (r: DateRange) => exact(r.from) && exact(r.to) && r.to >= r.from && r.to <= shift(r.from, 30) && r.to <= today();
+const thisMonth = (to = today()): DateRange => ({ from: to.slice(0, 7) + "-01", to });
 const preset = (n: number) => ({ from: shift(today(), -n), to: shift(today(), -1) });
 const nf = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 2 });
 const dateFormatter = new Intl.DateTimeFormat("th-TH-u-ca-gregory", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -108,7 +110,7 @@ function Sparkline({ points, currency }: { points: CustomerReading["trend"]; cur
     stroke.push((continued ? "L" : "M") + x + " " + y); dots.push({ x, y });
     continued = true;
   });
-  return <svg className="wb-customer-spark" viewBox="0 0 116 32" role="img" aria-label={points.length?"ยอดใช้จ่าย Ads Manager รายวัน "+dateLabel(points[0]!.date)+" ถึง "+dateLabel(points[points.length-1]!.date):"ยอดใช้จ่าย Ads Manager รายวัน"}>
+  return <svg className="wb-customer-spark" viewBox="0 0 116 32" role="img" aria-label={points.length?"Cost ของ Ads Manager รายวัน "+dateLabel(points[0]!.date)+" ถึง "+dateLabel(points[points.length-1]!.date):"Cost ของ Ads Manager รายวัน"}>
     <title>{points.map(p => dateLabel(p.date) + ": " + money(p.value, currency)).join(" · ")}</title>
     <path d="M3 28 H113" stroke="#D8E3F8" fill="none" />
     <path d={stroke.join(" ")} fill="none" stroke="#0239e8" strokeWidth="2" strokeLinecap="round" />
@@ -207,11 +209,16 @@ export function CustomersPage() {
   const failures = Object.values(loaded).filter(x=>x.error).length;
   const compareStart = shift(range.from,-((Date.parse(range.to)-Date.parse(range.from))/DAY+1));
   if (!admin) return <section className="wb-customers" aria-label="Customers"><p role="status">เฉพาะผู้ดูแลระบบเท่านั้นที่เข้าหน้านี้ได้</p></section>;
+  function applyRange(next: DateRange) {
+    if (!valid(next)) { setError("เลือกช่วงที่ถูกต้อง ไม่เกิน 31 วัน และไม่เกินวันนี้"); return; }
+    setError(""); setDates(next); setRange(next); setPage(1); setAllRankings(false);
+    setSearchParams(new URLSearchParams({...next,platform,currency}),{replace:true});
+  }
   function apply(e: FormEvent) {
     e.preventDefault();
-    if (!valid(dates)) { setError("เลือกช่วงที่ถูกต้อง ไม่เกิน 31 วัน และไม่เกินวันนี้"); return; }
-    setError(""); setRange(dates); setPage(1); setAllRankings(false); setSearchParams(new URLSearchParams({...dates,platform,currency}),{replace:true});
+    applyRange(dates);
   }
+  const monthToDate = thisMonth();
   function choose(segment: Segment) { setSegment(segment); setPage(1); setAllRankings(false); }
   function choosePlatform(next: Platform){
     setPlatform(next);setPage(1);setSearch("");setAllRankings(false);
@@ -238,14 +245,19 @@ export function CustomersPage() {
       <form onSubmit={apply} className="wb-customer-form">
         <label>ตั้งแต่<input type="date" value={dates.from} max={today()} required onChange={e=>setDates({...dates,from:e.target.value})}/></label>
         <label>ถึง<input type="date" value={dates.to} max={today()} required onChange={e=>setDates({...dates,to:e.target.value})}/></label>
-        <div className="wb-customer-presets" aria-label="เลือกช่วงย้อนหลัง">{[7,14,30].map(n=><button type="button" key={n} onClick={()=>setDates(preset(n))}>{n} วัน</button>)}</div>
+        <div className="wb-customer-presets" aria-label="เลือกช่วงวันที่อย่างรวดเร็ว">
+          {[7,14,30].map(n=><button type="button" key={n} onClick={()=>setDates(preset(n))}>{n} วัน</button>)}
+          <button type="button" aria-pressed={range.from===monthToDate.from && range.to===monthToDate.to}
+            onClick={()=>applyRange(thisMonth())}>This Month</button>
+        </div>
         <button type="submit" className="wb-customer-primary"><CalendarDays size={16} aria-hidden/>ใช้วันที่</button>
       </form>
       {error && <p role="alert">{error}</p>}
       <p className="wb-customer-note">ช่วง {dateLabel(range.from)} – {dateLabel(range.to)} เทียบ {dateLabel(compareStart)} – {dateLabel(shift(range.from,-1))} · โชว์ Ads Manager, Product GMV Max และ LIVE GMV Max แยกคอลัมน์ · ค่าที่ไม่ทราบไม่แทนด้วยศูนย์</p>
     </div>
+    <CustomerPortfolioOverview range={range} customers={entries} />
     <MonthlyTargets customers={entries} platform={platform} />
-    <div className="wb-customer-card">
+    <div id="wb-customer-account-list" className="wb-customer-card">
       <div className="wb-customer-tabs">
         <button type="button" aria-pressed={picked==="clients"} onClick={()=>choose("clients")}>ลูกค้าที่ผูกบัญชี ({clients.length})</button>
         <button type="button" aria-pressed={picked==="accounts"} onClick={()=>choose("accounts")}>บัญชีที่ยังไม่ผูก ({accounts.length})</button>
@@ -265,7 +277,7 @@ export function CustomersPage() {
         {"อ่านแล้ว " + done + "/" + rows.length + " · จัดอันดับเฉพาะข้อมูลที่อ่านและแปลงสกุลได้"}{failures ? " · โหลดไม่สำเร็จ " + failures + " รายการ" : ""}
       </p>}
       {shown.length>0 && <div className="wb-customer-scroll"><table className="wb-customer-table">
-        <thead><tr>{header("name",picked==="clients"?"ลูกค้า":"บัญชีโฆษณา")}<th scope="col">Client Type</th>{header("spend","Ads Manager Spend")}<th scope="col">Ads Spend ช่วงก่อน</th>{header("change","เปลี่ยนแปลง")}<th scope="col">Product Spend</th><th scope="col">Product GMV</th><th scope="col">LIVE Spend</th><th scope="col">LIVE GMV</th>{header("gmv","GMV ร้านที่ผูก")}<th scope="col">Company Info</th><th scope="col">Trend · ช่วงที่เลือก</th></tr></thead>
+        <thead><tr>{header("name",picked==="clients"?"ลูกค้า":"บัญชีโฆษณา")}<th scope="col">Client Type</th>{header("spend","Ads Manager Cost")}<th scope="col">Ads Cost ช่วงก่อน</th>{header("change","เปลี่ยนแปลง")}<th scope="col">Product Spend</th><th scope="col">Product GMV</th><th scope="col">LIVE Spend</th><th scope="col">LIVE GMV</th>{header("gmv","GMV ร้านที่ผูก")}<th scope="col">Company Info</th><th scope="col">Trend · ช่วงที่เลือก</th></tr></thead>
         <tbody>{shown.map(item=><CustomerTableRow key={item.row.key} item={item} range={range} rank={ranks.get(item.row.key)}/>)}</tbody>
       </table></div>}
       {directory.isSuccess && !shown.length && rows.length>0 && <p className="wb-customer-note">ไม่พบรายการตรงกับตัวกรอง</p>}

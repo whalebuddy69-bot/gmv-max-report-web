@@ -35,3 +35,35 @@
 .wb-customer-company-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:.78rem}
 .wb-customer-table th:first-child{position:sticky;left:0;background:white;z-index:1;box-shadow:1px 0 #e3eaf9}
 .wb-customer-table thead th:first-child{background:#f4f6fb}
+
+.wb-portfolio-overview { background: linear-gradient(150deg, #f2f6ff 0%, #fff 65%); border-color: #cdd9f2; }
+.wb-portfolio-overview-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; }
+.wb-portfolio-eyebrow { font-size:.72rem; font-weight:750; letter-spacing:.07em; color:#2446a1; }
+.wb-portfolio-overview-heading h2 { margin:.22rem 0; color:#162751; font-size:clamp(1.35rem, 3vw, 1.85rem); }
+.wb-portfolio-overview-heading p { margin:0; color:#52617c; }
+.wb-portfolio-overview-heading a { display:inline-flex; align-items:center; gap:.35rem; }
+.wb-portfolio-kpis { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.7rem; margin:.95rem 0; }
+.wb-portfolio-kpis article { min-width:0; background:#fff; border:1px solid #dbe4f4; border-radius:12px; padding:.85rem; }
+.wb-portfolio-kpis article > span { display:flex; gap:.4rem; align-items:center; color:#294683; font-size:.86rem; font-weight:700; }
+.wb-portfolio-kpis svg { flex:none; }
+.wb-portfolio-kpis strong { display:block; margin:.15rem 0; color:#172956; font-size:1.55rem; }
+.wb-portfolio-kpis p, .wb-portfolio-overview-note { margin:0; color:#52617c; font-size:.8rem; }
+.wb-portfolio-breakdown { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; margin-bottom:.6rem; }
+.wb-portfolio-breakdown > div { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .75rem; background:#edf3ff; color:#27457e; border-radius:9px; padding:.55rem .75rem; font-size:.82rem; }
+.wb-portfolio-breakdown span { white-space:nowrap; }
+#wb-customer-account-list { scroll-margin-top:5rem; }
+@media (max-width: 660px) { .wb-portfolio-kpis, .wb-portfolio-breakdown { grid-template-columns:1fr; } }
+
+.wb-portfolio-scope { margin-top:.7rem; padding:.55rem .65rem; border:1px solid #dbe4f4; border-radius:9px; background:#fff; }
+.wb-portfolio-scope summary { cursor:pointer; font-weight:650; color:#263f7f; }
+.wb-portfolio-scope p { font-size:.8rem; color:#52617c; margin:.4rem 0; }
+.wb-portfolio-account-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:.35rem .8rem; padding:.25rem; max-height:12rem; overflow:auto; }
+.wb-portfolio-account-options label { display:flex; align-items:flex-start; gap:.35rem; font-size:.83rem; }
+.wb-portfolio-by-account { margin-bottom:.65rem; }
+.wb-portfolio-by-account .wb-customer-table { min-width:35rem; }
+
+.wb-customer-presets button[aria-pressed="true"] { background:#eaf0ff; border-color:#8fa9f5; color:#2345a1; font-weight:700; }
+
+.wb-portfolio-live-creators { padding-top:.8rem; margin-top:.85rem; border-top:1px solid #dbe4f4; }
+.wb-portfolio-live-creators h3 { margin:.1rem 0; color:#162751; font-size:1rem; }
+.wb-portfolio-live-creators .wb-customer-table { min-width:38rem; }

@@ -12,7 +12,7 @@ const response=z.object({entries:z.array(z.object({key:z.string(),currency:z.enu
 const monthNow=()=>new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit"}).format(new Date());
 const formatAmount=new Intl.NumberFormat("th-TH",{maximumFractionDigits:2});
 const explain=(e:unknown)=>e instanceof Error?e.message:"ไม่สามารถบันทึกได้";
-function getEntries(signal:AbortSignal,month:string) {
+export function fetchMonthlyTargets(signal:AbortSignal,month:string) {
   return request(response,"Monthly Targets",()=>http.get("/customers/targets",{params:{month,platform:"tiktok"},signal}));
 }
 export function MonthlyTargets({customers,platform="tiktok"}:{customers:CustomerDirectoryRow[];platform?:Platform}){
@@ -29,7 +29,7 @@ export function MonthlyTargets({customers,platform="tiktok"}:{customers:Customer
   const accounts=useMemo(()=>[...new Map(customers.flatMap(c=>c.accounts.map(a=>[a.id,a] as const))).values()],[customers]);
   const shopQuery=useQuery({queryKey:["customer-target-shops",shopAccount],queryFn:({signal})=>fetchPerformanceStores(shopAccount,signal),
     enabled:platform==="tiktok"&&accounts.some(a=>a.id===shopAccount),retry:false});
-  const query=useQuery({queryKey:["customer-targets",month],queryFn:({signal})=>getEntries(signal,month),enabled:platform==="tiktok"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month),retry:false});
+  const query=useQuery({queryKey:["customer-targets",month],queryFn:({signal})=>fetchMonthlyTargets(signal,month),enabled:platform==="tiktok"&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month),retry:false});
   const entries=query.data?.entries??[];
   const options=[...new Map([
     ...accounts.map(a=>({key:"account:"+a.id,label:a.name+" · บัญชีโฆษณา"})),
