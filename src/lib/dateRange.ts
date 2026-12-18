@@ -62,3 +62,16 @@ export function dateRangePresets(today: Date) {
     ...[3, 6, 12].map((months) => ({ label: `${months} เดือนล่าสุด`, ...trailingMonths(today, months) })),
   ];
 }
+
+export function orderedDays(a: string, b: string): ReportDateRange {
+  return a <= b ? { from: a, to: b } : { from: b, to: a };
+}
+
+const dashboardLabels: Record<string, string> = {
+  "วันนี้": "Today", "เมื่อวาน": "Yesterday", "7 วันล่าสุด": "7 days",
+  "14 วันล่าสุด": "14 days", "30 วันล่าสุด": "30 days", "เดือนนี้": "This month", "เดือนที่แล้ว": "Last month",
+};
+
+export function dashboardDatePresets(today: Date) {
+  return dateRangePresets(today).flatMap(p => dashboardLabels[p.label] ? [{...p, label: dashboardLabels[p.label]}] : []);
+}

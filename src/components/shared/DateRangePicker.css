@@ -100,3 +100,14 @@
   .report-date-inputs input { padding-inline: 8px; }
   .report-date-footer { align-items: stretch; flex-direction: column; padding: 12px; }
 }
+.wb-report-date-trigger { min-height: 2.45rem; border-color: #d5dff0; background: #f8faff; color: #152441; }
+.wb-report-date-trigger[data-state="open"] { border-color:#0239e8; box-shadow:0 0 0 1px #0239e8; }
+.wb-report-date-popover { --date-accent:#0239e8; --date-tint:#ebf1ff; }
+.wb-report-date-popover .report-date-apply:hover { background:#002db6; }
+.wb-report-date-popover .report-date-preset[aria-pressed="true"], .wb-report-date-popover .rdp-day_button:hover:not(:disabled) { color:#0239e8; }
+.wb-report-date-popover .rdp-day_button { touch-action:none; user-select:none; }
+/* Keep Save visible even when the calendar needs to scroll on shorter screens. */
+.wb-report-date-popover { overflow:hidden; }
+.wb-report-date-popover > form { display:flex; flex-direction:column; max-height:var(--radix-popover-content-available-height); }
+.wb-report-date-popover .report-date-layout { flex:1 1 auto; min-height:0; overflow:auto; }
+.wb-report-date-popover .report-date-footer { flex:0 0 auto; background:white; }

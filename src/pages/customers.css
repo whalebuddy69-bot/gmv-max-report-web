@@ -1,0 +1,37 @@
+.wb-customers{flex:1;min-height:0;overflow:auto;padding:clamp(16px,3vw,38px);background:#f4f6fb;color:#020438;display:flex;flex-direction:column;gap:16px}
+.wb-customer-hero{color:white;background:linear-gradient(125deg,#020438,#172595 80%,#0239e8);border-radius:18px;display:flex;justify-content:space-between;gap:16px;align-items:flex-start;padding:clamp(20px,4vw,36px)}
+.wb-customer-hero span{display:flex;align-items:center;gap:7px;color:#ccd8ff;font-size:.75rem;font-weight:700;letter-spacing:.09em}
+.wb-customer-hero h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;font-weight:750;margin:7px 0}
+.wb-customer-hero p{color:#eef2ff;font-size:.9rem;margin:0}.wb-customer-back{color:white;font-size:.82rem;text-decoration:underline;white-space:nowrap}
+.wb-customer-card{background:white;border:1px solid #dce5f7;border-radius:13px;padding:13px 17px;box-shadow:0 3px 11px #02043806}
+.wb-customer-form,.wb-customer-controls,.wb-customer-tabs,.wb-customer-presets,.wb-customer-pagination{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wb-customer-form label,.wb-customer-controls label{display:flex;align-items:center;gap:6px;font-size:.83rem}
+.wb-customer-form input,.wb-customer-controls input,.wb-customer-controls select,.wb-customer-card button:not(.wb-customer-rowbtn){color:#020438;border:1px solid #d4dff7;border-radius:7px;padding:7px 9px;background:white;min-height:34px}
+.wb-customer-card button:not(:disabled){cursor:pointer}.wb-customer-card button:disabled{opacity:.5}
+.wb-customer-card .wb-customer-primary,.wb-customer-tabs button[aria-pressed=true]{display:inline-flex;align-items:center;gap:7px;background:#0239e8!important;color:white!important;border-color:#0239e8!important;font-weight:700}
+.wb-customer-tabs{border-bottom:1px solid #dce5f7;padding-bottom:9px;margin-bottom:12px}
+.wb-customer-note{color:#42577a;font-size:.77rem;margin:8px 0}
+.wb-customer-scroll{overflow:auto;max-width:100%}.wb-customer-table{min-width:635px;width:100%;border-collapse:collapse;text-align:left;font-size:.87rem}
+.wb-customer-table th,.wb-customer-table td{padding:8px 9px;border-bottom:1px solid #edf1fc}
+.wb-customer-table thead th{color:#334671;background:#f4f6fb;white-space:nowrap}
+.wb-customer-table thead button:not(.wb-customer-rowbtn){display:flex;align-items:center;gap:6px;background:transparent;border:none;color:inherit;padding:0}
+.wb-customer-table [aria-sort=ascending],.wb-customer-table [aria-sort=descending]{color:#0239e8}
+.wb-customer-table tbody tr:hover{background:#f7f9ff}.wb-customer-table small{display:block;font-size:.73rem;color:#4e6282;margin-top:2px}
+.wb-customer-rowbtn{display:flex;gap:5px;text-align:left;align-items:flex-start;font-weight:700;padding:4px 0;max-width:260px}
+.wb-customer-rank{display:inline-block;margin-right:5px;color:#0239e8}.wb-customer-rowbtn svg{flex:none;margin-top:2px}.wb-customer-segment{font-size:.76rem}
+.wb-customer-spark{width:110px;height:32px;vertical-align:middle}.wb-customer-up{color:#136a51}.wb-customer-down{color:#982444}.wb-customer-faded{color:#5f6f8a;font-size:.8rem}
+.wb-customer-detail{background:#f7f9ff}.wb-customer-sources,.wb-customer-links{display:flex;gap:8px;flex-wrap:wrap;padding:5px 0}.wb-customer-sources span{padding:6px 8px;background:white;border-radius:7px;border:1px solid #dce5f7;font-size:.78rem}.wb-customer-sources strong{display:block}.wb-customer-account{color:#0239e8;text-decoration:underline;font-size:.82rem}
+.wb-customer-pagination{justify-content:flex-end;margin:10px 0 2px;font-size:.8rem}
+
+.wb-portfolio-platforms{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wb-portfolio-platforms>div:first-child{display:flex;align-items:center;gap:8px}
+.wb-portfolio-platforms small,.wb-portfolio-fx{color:#475e84;font-size:.8rem}
+.wb-portfolio-platforms .wb-customer-tabs{border:0;padding:0;margin:0}
+.wb-portfolio-empty{padding:24px}.wb-portfolio-empty h2{font-size:1.25rem;font-weight:700;margin-bottom:6px}
+.wb-customer-table{min-width:1390px}.wb-customer-table tbody th{min-width:180px;max-width:270px}.wb-customer-table td{white-space:nowrap}
+.wb-customer-table .wb-customer-detail td{white-space:normal}
+.wb-customer-name{font-weight:750;overflow-wrap:anywhere}
+.wb-customer-type{display:inline-block;background:#eef2fa;color:#4b6287;border-radius:99px;padding:3px 8px;font-size:.76rem}
+.wb-customer-company-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:.78rem}
+.wb-customer-table th:first-child{position:sticky;left:0;background:white;z-index:1;box-shadow:1px 0 #e3eaf9}
+.wb-customer-table thead th:first-child{background:#f4f6fb}

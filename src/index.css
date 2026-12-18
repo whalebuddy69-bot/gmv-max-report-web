@@ -2,7 +2,7 @@
 
 @theme {
   --color-background: oklch(1 0 0);
-  --color-foreground: oklch(0.21 0.03 264);
+  --color-foreground: #101a36;
 
   --color-card: oklch(1 0 0);
   --color-card-foreground: oklch(0.21 0.03 264);
@@ -10,16 +10,16 @@
   --color-popover: oklch(1 0 0);
   --color-popover-foreground: oklch(0.21 0.03 264);
 
-  --color-primary: oklch(0.55 0.21 12);
+  --color-primary: #193bbd;
   --color-primary-foreground: oklch(0.99 0 0);
 
-  --color-secondary: oklch(0.97 0.004 264);
+  --color-secondary: #edf2ff;
   --color-secondary-foreground: oklch(0.28 0.03 264);
 
-  --color-muted: oklch(0.97 0.004 264);
+  --color-muted: #f2f5fc;
   --color-muted-foreground: oklch(0.55 0.02 264);
 
-  --color-accent: oklch(0.97 0.004 264);
+  --color-accent: #eef3ff;
   --color-accent-foreground: oklch(0.28 0.03 264);
 
   --color-destructive: oklch(0.58 0.22 27);
@@ -28,9 +28,9 @@
   --color-success: oklch(0.6 0.15 155);
   --color-warning: oklch(0.72 0.16 70);
 
-  --color-border: oklch(0.92 0.006 264);
+  --color-border: #dfe7f5;
   --color-input: oklch(0.92 0.006 264);
-  --color-ring: oklch(0.55 0.21 12);
+  --color-ring: #3257eb;
 
   --radius-lg: 0.6rem;
   --radius-md: 0.45rem;

@@ -1,0 +1,29 @@
+.wb-tier{background:#f4f6fb;border:1px solid #dce5f8;border-radius:1rem;padding:clamp(.75rem,2vw,1.4rem);margin-top:1rem;color:#020438}
+.wb-tier-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:.65rem;flex-wrap:wrap;background:radial-gradient(ellipse at right,#b6cefa88,transparent 58%);padding:.35rem 0 .85rem}
+.wb-tier-hero h3{font-weight:800;font-size:clamp(1.55rem,3.5vw,2.4rem);line-height:1.1;margin:.4rem 0}
+.wb-tier-hero p,.wb-tier-note{color:#485775;font-size:.85rem}
+.wb-tier-eyebrow,.wb-tier-source{font-size:.7rem;font-weight:750;letter-spacing:.035em;color:#0239e8;display:inline-flex;align-items:center;gap:.35rem}
+.wb-tier-source{background:#e2ecff;border-radius:3rem;padding:.3rem .7rem;text-align:center}
+.wb-tier-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.55rem}
+.wb-tier-cards button{background:white;border:1px solid #dce5f8;border-radius:.65rem;padding:.65rem .8rem;display:flex;justify-content:space-between;align-items:center;gap:.5rem;text-align:left}
+.wb-tier-cards button:hover,.wb-tier-cards button[aria-pressed=true]{border-color:#0239e8;background:#eaf1ff}
+.wb-tier-cards strong{display:block;font-weight:750}.wb-tier-cards small{color:#485775}
+.wb-tier-cards b{background:#e4eeff;color:#0239e8;border-radius:2rem;padding:.2rem .6rem}
+.wb-tier-controls,.wb-tier-editor{display:flex;flex-wrap:wrap;gap:.55rem .85rem;align-items:end;margin-top:.7rem}
+.wb-tier-controls label,.wb-tier-editor label{display:grid;gap:.25rem;font-size:.8rem;font-weight:650}
+.wb-tier-controls select,.wb-tier-editor select,.wb-tier-editor input{background:white;padding:.35rem .55rem;border:1px solid #cbd8f4;border-radius:.45rem;min-height:2.15rem;width:min(100%,14rem)}
+.wb-tier-note{margin:.6rem 0}
+.wb-tier-scroll{overflow:auto;border:1px solid #dce5f8;border-radius:.65rem;background:white}
+.wb-tier table{width:100%;min-width:51rem;border-collapse:collapse;text-align:left;font-size:.86rem;font-variant-numeric:tabular-nums}
+.wb-tier th,.wb-tier td{padding:.6rem .65rem;border-bottom:1px solid #e7edfc}.wb-tier thead{background:#eaf1ff}
+.wb-tier td a{display:inline-flex;align-items:center;gap:.25rem;color:#0239e8;text-decoration:underline;text-underline-offset:2px}
+.wb-tier tbody tr:last-child>*{border:0}.wb-tier tbody tr:hover{background:#f7faff}
+.wb-tier-badge{background:#edf0f7;color:#485775;border-radius:3rem;padding:.17rem .5rem;font-size:.77rem;font-weight:700;white-space:nowrap}
+.wb-tier-badge.mid{background:#0239e8;color:#fff}.wb-tier-badge.micro{background:#d5e5ff;color:#163aab}.wb-tier-badge.nano{background:#e5eefe;color:#243c6f}
+.wb-tier-editor{padding:.65rem .75rem;background:white;border-radius:.65rem;border:1px solid #dce5f8}
+.wb-tier-editor strong,.wb-tier-editor [role=alert]{width:100%}.wb-tier-editor [role=alert]{color:#9b3527;font-size:.8rem}
+.wb-tier-save{color:white;background:#0239e8;border-radius:.45rem;padding:.35rem .7rem;min-height:2.15rem}
+.wb-tier-empty{padding:0 .65rem}
+.wb-tier-wide { grid-column: 1 / -1; }
+.wb-tier-editor textarea { width: 100%; resize: vertical; background: white; border: 1px solid #d5dff3; border-radius: .55rem; padding: .55rem; }
+.wb-tier-wide input[type="checkbox"] { width: auto; margin-inline-end: .4rem; }

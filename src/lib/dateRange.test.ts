@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateRangeError, dateRangePresets, inclusiveDayCount, parseCalendarDate, selectRangeDay } from "./dateRange";
+import { dashboardDatePresets, dateRangeError, dateRangePresets, inclusiveDayCount, parseCalendarDate, selectRangeDay } from "./dateRange";
 import { toIsoDate } from "./format";
 
 describe("calendar date validation", () => {
@@ -65,4 +65,12 @@ describe("date shortcuts", () => {
     expect(dateRangePresets(new Date(2024, 4, 31)).find((p) => p.label === "3 เดือนล่าสุด")?.from).toBe("2024-03-01");
     expect(dateRangePresets(new Date(2024, 1, 29)).find((p) => p.label === "12 เดือนล่าสุด")?.from).toBe("2023-03-01");
   });
+});
+
+it("dashboard shows the seven requested calendar choices using the current day", () => {
+  const presets = dashboardDatePresets(new Date(2024, 2, 1));
+  expect(presets.map(p => p.label)).toEqual(["Today", "Yesterday", "7 days", "14 days", "30 days", "This month", "Last month"]);
+  expect(presets.find(p => p.label === "Yesterday")).toEqual({label:"Yesterday",from:"2024-02-29",to:"2024-02-29"});
+  expect(presets.find(p => p.label === "This month")).toEqual({label:"This month",from:"2024-03-01",to:"2024-03-01"});
+  expect(presets.find(p => p.label === "Last month")).toEqual({label:"Last month",from:"2024-02-01",to:"2024-02-29"});
 });

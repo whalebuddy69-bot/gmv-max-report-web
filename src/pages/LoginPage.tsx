@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { AlertTriangle, Loader2, LogIn } from "lucide-react";
+import logo from "@/assets/whalebuddy-logo.png";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,9 @@ import { useAuthStore } from "@/store/authStore";
 
 export function LoginPage() {
   const { user, isLoggingIn, loginError, login, clearLoginError } = useAuthStore();
+  const location = useLocation();
+  const from = (location.state as { from?: unknown } | null)?.from;
+  const returnTo = typeof from === "string" && /^\/(?![\/\\])/.test(from) ? from : "/";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -16,14 +20,15 @@ export function LoginPage() {
     await login(email.trim(), password);
   }
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) return <Navigate to={returnTo} replace />;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-muted/40 px-4">
+    <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(ellipse_at_100%_100%,#2149ce_0%,transparent_55%),linear-gradient(135deg,#080f27,#112554)] px-4">
       <div className="w-full max-w-sm space-y-6">
-        <div className="space-y-1 text-center">
-          <h1 className="text-lg font-semibold tracking-tight">GMV Max Analytics</h1>
-          <p className="text-sm text-muted-foreground">เข้าสู่ระบบเพื่อดูรายงาน</p>
+        <div className="space-y-2 text-center text-white">
+          <img className="mx-auto h-auto w-38 rounded-md bg-white px-3 py-2" src={logo} alt="Whalebuddy" width={704} height={119} />
+          <h1 className="text-2xl font-semibold tracking-tight">เข้าสู่ระบบ</h1>
+          <p className="text-sm text-blue-100">รายงาน Performance และ GMV Max</p>
         </div>
 
         <Card>
@@ -90,7 +95,7 @@ export function LoginPage() {
           </CardContent>
         </Card>
 
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="text-center text-xs text-blue-100">
           ลืมรหัสผ่าน? ติดต่อผู้ดูแลระบบเพื่อรีเซ็ตให้
         </p>
       </div>

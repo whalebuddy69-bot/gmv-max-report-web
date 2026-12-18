@@ -1,0 +1,12 @@
+.wb-creative-authorization { margin-top: 1rem }
+.wb-creative-upload { border: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; min-width: 0 }
+.wb-creative-upload input[type="file"] { max-width: 100% }
+.wb-creative-confirm { align-self: center; font-size: .875rem }
+.wb-creative-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; margin-top: 1rem }
+.wb-creative-summary p { font-size: .8rem; margin: .25rem 0 .65rem }
+.wb-creative-summary label { font-size: .875rem }
+.wb-creative-table { overflow: auto; max-height: 36rem }
+.wb-creative-table table { width: 100%; min-width: 58rem; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums }
+.wb-creative-table :is(th, td) { padding: .65rem .5rem; text-align: left; border-bottom: 1px solid rgb(100 116 139 / .22); white-space: nowrap }
+.wb-creative-table :is(th, td):nth-child(n+4) { text-align: right }
+.wb-creative-status { color: #92400e; background: #fef3c7; border-radius: .35rem; padding: .2rem .4rem }

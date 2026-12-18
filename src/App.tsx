@@ -35,6 +35,17 @@ const router = createBrowserRouter([
         element: <AppShell />,
         children: [
           { index: true, element: <ReportDashboard /> },
+          {
+            path: "performance",
+            lazy: async () => ({ Component: (await import("@/pages/Performance")).PerformancePage }),
+          },
+          ...(import.meta.env.VITE_WB_MAC_SHOP_INSIGHTS === "1" ? [{
+            path: "shop-insights/:shop?",
+            lazy: async () => ({ Component: (await import("@/pages/ShopInsights")).ShopInsightsPage }),
+          }] : []),
+          { path: "billing", lazy: async () => ({ Component: (await import("@/pages/Billing")).BillingPage }) },
+          { path: "meta", lazy: async () => ({ Component: (await import("@/pages/Meta")).MetaPage }) },
+          { path: "customers", lazy: async () => ({ Component: (await import("@/pages/Customers")).CustomersPage }) },
           // The builder is switched off
           { path: "analysis", element: <Navigate to="/" replace /> },
           { path: "stores", element: <StoresPage /> },

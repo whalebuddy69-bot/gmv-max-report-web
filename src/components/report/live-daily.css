@@ -1,0 +1,16 @@
+.wb-live-daily{margin-top:16px;min-width:0}
+.wb-live-controls{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:.65rem;margin:1rem 0}
+.wb-live-presets{display:flex;gap:6px;flex-wrap:wrap}
+.wb-live-presets button[aria-pressed=true]{background:#e8eeff;color:#0239e8;border-color:#c7d6f8}
+.wb-live-hint{margin:.45rem 0;color:#485775;font-size:.83rem}
+.wb-live-table-wrap{overflow-x:auto;max-width:100%}
+.wb-live-table{width:100%;border-collapse:collapse;font-size:.86rem;min-width:580px;text-align:left}
+.wb-live-table th,.wb-live-table td{padding:.65rem;border-bottom:1px solid #e3e9f5}
+.wb-live-table thead th{background:#f4f6fb;color:#020438;white-space:nowrap}
+.wb-live-table :is(th,td):nth-last-child(-n+4){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wb-live-table small{display:block;color:#485775;font-size:.72rem;font-weight:500;margin-top:.2rem}
+.wb-live-table .wb-live-badge{color:#854d0e}
+.wb-live-open{display:inline-flex;gap:.35rem;align-items:center;text-align:left;color:#020438;font-weight:650}
+.wb-live-open svg{flex:none}
+.wb-live-open[aria-expanded=true] svg{transform:rotate(90deg)}
+.wb-live-rooms{background:#f4f6fb;padding:.6rem .85rem;border-radius:.5rem}
