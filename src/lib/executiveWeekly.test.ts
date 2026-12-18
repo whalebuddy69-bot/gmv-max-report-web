@@ -41,6 +41,22 @@ describe("Weekly Report redesign",()=>{
   expect(pages[4]!.elements.filter(e=>e.kind==="picture")).toHaveLength(0);
   expect(read(pages[4]!).some(line=>line.includes("อันดับ 1 ไม่มีภาพปก"))).toBe(true);
  });
+ it("shows three Product cover images and keeps a clickable link below each rank",()=>{
+  const clips=[1,2,3].map(rank=>({rank,link:"https://www.tiktok.com/@/video/12345678"+rank,
+   cover:{mime:"image/png" as const,base64:"AAAA",width:90,height:160}}));
+  const product=(input:typeof clips|Array<(typeof clips)[number]|{rank:number;link:string;cover:null}>)=>
+   renderExecutiveWeekly({...base,creativeCovers:{ads:{status:"unconfirmed",clips:[]},product:{status:"confirmed",clips:input}}})
+    .find(page=>page.id==="wb_product_creatives")!;
+  const full=product(clips);
+  expect(full.elements.filter(e=>e.kind==="picture")).toHaveLength(3);
+  for(const {rank,link} of clips){
+   expect(full.elements).toContainEqual(expect.objectContaining({
+    kind:"text",y:328,text:"เปิดคลิปอันดับ "+rank+" บน TikTok",url:link}));
+  }
+  const missing=product([clips[0]!,clips[1]!,{...clips[2]!,cover:null}]);
+  expect(missing.elements.filter(e=>e.kind==="picture")).toHaveLength(2);
+  expect(missing.elements).toContainEqual(expect.objectContaining({kind:"text",y:328,url:clips[2]!.link}));
+ });
  it("uses objective-scoped spend and native funnel shapes, not account totals",()=>{
   const current:ReportCampaign[]=[
     {id:"1",name:"Brand Introduction",objective:"REACH",upperFunnel:true,values:{impressions:1200,spend:120}},

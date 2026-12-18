@@ -140,6 +140,7 @@ const creativeCover = z.object({
 });
 const creativeCoverGroup = z.object({
   status: z.enum(["confirmed", "unconfirmed"]),
+  cachedAt: z.string().datetime().optional(),
   clips: z.array(z.object({
     rank: z.number().int().min(1).max(3),
     link: z.string().regex(/^https:\/\/www\.tiktok\.com\/@\/video\/\d{16,24}$/).nullable(),

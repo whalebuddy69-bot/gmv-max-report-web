@@ -62,10 +62,24 @@ export function renderExecutiveWeekly(d:ExecutiveInput):ReportPage[]{
       t(40,185,640,72,"ยังยืนยันอันดับคลิปจาก TikTok ไม่ได้สำหรับช่วงที่เลือก",16,M);
       return;
     }
+    const verifiedSnapshot = group.cachedAt ? " · อันดับจากข้อมูลที่ตรวจไว้ "+new Intl.DateTimeFormat("th-TH",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Bangkok"}).format(new Date(group.cachedAt))+" (ไม่ใช่ข้อมูลสด)" : "";
     const visible=group.clips.filter(clip=>clip.cover&&clip.link).length;
     for(const {rank,cover,link} of group.clips){
       if(!link)continue;
       const x=40+(rank-1)*217;
+      if(!ads){
+        box(x,125,206,229,W,true);
+        if(!cover){
+          t(x+8,213,190,24,"ยังไม่มีภาพปกจาก TikTok",11,M);
+        }else{
+          const scale=Math.min(190/cover.width,196/cover.height);
+          const w=cover.width*scale,h=cover.height*scale;
+          p.elements.push({kind:"picture",x:x+(206-w)/2,y:130+(196-h)/2,w,h,
+            data:cover.mime+";base64,"+cover.base64,url:link});
+        }
+        t(x+8,328,190,22,"เปิดคลิปอันดับ "+rank+" บน TikTok",11,B,true,link);
+        continue;
+      }
       if(!cover){t(x,216,206,24,"เปิดคลิปอันดับ "+rank+" บน TikTok",11,B,true,link);continue;}
       box(x,125,206,229,W,true);
       const scale=Math.min(190/cover.width,213/cover.height);
@@ -79,7 +93,7 @@ export function renderExecutiveWeekly(d:ExecutiveInput):ReportPage[]{
       const missing=group.clips.filter(clip=>!clip.cover||!clip.link);
       const notice=missing.map(clip=>"อันดับ "+clip.rank+(clip.link?" ไม่มีภาพปก":" ไม่มีลิงก์คลิปที่ยืนยันได้"));
       foot((visible?"กดภาพปกเพื่อเปิดคลิปบน TikTok":"ยังไม่มีภาพปกพร้อมลิงก์ที่แสดงได้")+
-        (notice.length?" · "+notice.join(" · "):""));
+        (notice.length?" · "+notice.join(" · "):"")+verifiedSnapshot);
     }
   }
   function card(x:number,y:number,w:number,title:string,v:string,note:string){
