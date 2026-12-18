@@ -117,10 +117,22 @@ export function fetchAccountSummary(filters: PerformanceFilters, signal: AbortSi
   }));
 }
 
+export async function fetchAdsCampaignCatalog(advertiserId: string, current: DateRange, signal: AbortSignal) {
+  return request(z.object({
+    campaigns: z.array(adsCampaign),
+    catalogComplete: z.boolean().optional(),
+    reportComplete: z.boolean().optional(),
+  }), "Ads Campaigns", () => http.get("/performance/ads/campaigns", { signal, params: { advertiserId, ...current } }));
+}
+
+const adsCampaignActivityMetrics = ["spend", "impressions", "clicks", "conversions", "videoViews",
+  "views2s", "views6s", "completedViews", "reach"] as const;
+
+// Keep historical exports on a list of report rows, even when the API includes an account-wide catalog.
 export async function fetchAdsCampaigns(advertiserId: string, current: DateRange, signal: AbortSignal) {
-  const data = await request(z.object({ campaigns: z.array(adsCampaign) }), "Ads Campaigns", () =>
-    http.get("/performance/ads/campaigns", { signal, params: { advertiserId, ...current } }));
-  return data.campaigns;
+  const result = await fetchAdsCampaignCatalog(advertiserId, current, signal);
+  if (result.reportComplete === false) throw new Error("TikTok ไม่ส่งตัวเลขรายงานแคมเปญในช่วงนี้");
+  return result.campaigns.filter(row => adsCampaignActivityMetrics.some(metric => (row.values[metric] ?? 0) > 0));
 }
 
 export function fetchAdsFunnel(advertiserId: string, current: DateRange, signal: AbortSignal) {
