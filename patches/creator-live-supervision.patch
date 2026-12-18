@@ -1,0 +1,62 @@
+diff --git a/ops/creator-live-preview.launchd.plist.example b/ops/creator-live-preview.launchd.plist.example
+new file mode 100644
+--- /dev/null
++++ b/ops/creator-live-preview.launchd.plist.example
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <key>Label</key>
++  <string>com.whalebuddy.creator-live-preview</string>
++  <key>ProgramArguments</key>
++  <array>
++    <string>/REPLACE/with/absolute/path/to/node</string>
++    <string>--env-file=/REPLACE/with/private/api-preview.env</string>
++    <string>--env-file=/REPLACE/with/private/tiktok-preview.env</string>
++    <string>/REPLACE/with/absolute/path/to/creator-live-preview.cjs</string>
++  </array>
++  <key>RunAtLoad</key>
++  <true/>
++  <key>KeepAlive</key>
++  <true/>
++  <key>ThrottleInterval</key>
++  <integer>5</integer>
++  <key>StandardOutPath</key>
++  <string>/REPLACE/with/private/logs/creator-live.out</string>
++  <key>StandardErrorPath</key>
++  <string>/REPLACE/with/private/logs/creator-live.err</string>
++</dict>
++</plist>
+diff --git a/ops/CREATOR_LIVE_RECOVERY.md b/ops/CREATOR_LIVE_RECOVERY.md
+new file mode 100644
+--- /dev/null
++++ b/ops/CREATOR_LIVE_RECOVERY.md
+@@ -0,0 +1,27 @@
++# Creator LIVE preview: automatic recovery
++
++The Customers UI can be healthy while its Creator LIVE backend is down. In
++that case the report fails with HTTP 500 regardless of the selected dates.
++This follow-up adds the same launchd restart settings verified on macOS.
++It does not change report queries, API permissions, or metric calculations.
++
++Apply after `creator-live-api.patch`. Copy the template below to a private
++directory outside Git, replace the placeholders with absolute local paths,
++and create the private log directory before loading it. The entrypoint must
++be the dedicated, already-working Creator LIVE preview API bound to loopback,
++not the production API. Keep environment file contents and logs out of Git.
++
++Template: `ops/creator-live-preview.launchd.plist.example`
++
++1. Run `plutil -lint "$PLIST"` on the configured private copy.
++2. Stop the old unmanaged preview instance so it releases its port.
++3. Run `launchctl bootstrap "gui/$(id -u)" "$PLIST"` from the Mac user session.
++4. Check the local API health endpoint. In a test session, terminate only this
++   service using `launchctl kill SIGTERM "gui/$(id -u)/com.whalebuddy.creator-live-preview"`.
++   Verify health returns and the process ID changes, then reload a short and
++   a longer Creator LIVE report in Customers.
++
++To stop supervision, run `launchctl bootout "gui/$(id -u)/com.whalebuddy.creator-live-preview"`.
++This setup is for the current Mac login session. It does not keep a sleeping
++or offline Mac available or solve a TikTok sign-in outage. On team staging,
++use the hosting service’s own health check and restart policy instead.
