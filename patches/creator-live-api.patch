@@ -1,0 +1,976 @@
+diff --git a/CREATOR_LIVE_STAGING.md b/CREATOR_LIVE_STAGING.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..088af1b3aedd09a92dd914257104d4b479976b42
+--- /dev/null
++++ b/CREATOR_LIVE_STAGING.md
+@@ -0,0 +1,10 @@
++# Creator LIVE report (staging)
++This branch adds the authenticated, admin-only LIVE Daily report used by the web
++branch. Creator scope uses store ID 0 and the provider's all-shops revenue and
++SKU metrics; shop scope is unchanged. Never copy local credentials or snapshots.
++Set the permitted advertiser IDs in the server configuration. Provision the
++TikTok Ads MCP grant through the team's credential setup and apply the SQL
++migration if using the encrypted grant store. For a local-only smoke test,
++the explicit local credential mode accepts the existing server-side token.
++Wire this route into the Customers-enabled staging stack; this branch alone
++does not add the separate Customers directory, target or portfolio APIs.
+diff --git a/sql/013_tiktok_ads_mcp_credentials.sql b/sql/013_tiktok_ads_mcp_credentials.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..733aeda13e4de33e0ee892722c52d38f01e81bfa
+--- /dev/null
++++ b/sql/013_tiktok_ads_mcp_credentials.sql
+@@ -0,0 +1,5 @@
++-- Run only where the read-only TikTok Ads MCP report is enabled.
++CREATE TABLE IF NOT EXISTS tiktok_ads_mcp_credentials (
++  name text PRIMARY KEY,
++  payload text NOT NULL
++);
+diff --git a/src/index.ts b/src/index.ts
+index c36b8ccf4aa163cb304ed8789249184f05039a34..b2e6f56932e8af75bdfc22dca724fc9eebc03798 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -7,6 +7,7 @@ import { AppDataSource } from "./db/dataSource";
+ import { analyticsRouter } from "./routes/analytics.route";
+ import { automationRouter, initializeCreatorMonitor } from "./routes/automation.route";
+ import { authRouter } from "./routes/auth.route";
++import { liveDailyRouter } from "./routes/liveDaily.route";
+ import { oauthRouter } from "./routes/oauth.route";
+ import { usersRouter } from "./routes/users.route";
+ import { reportsRouter } from "./routes/reports.route";
+@@ -44,6 +45,7 @@ app.get("/health", (_req, res) => {
+ 
+ // web app (JWT)
+ app.use("/auth", authRouter);
++app.use("/performance/live-daily", liveDailyRouter);
+ app.use("/analytics", analyticsRouter);
+ app.use("/users", usersRouter);
+ 
+diff --git a/src/routes/liveDaily.route.ts b/src/routes/liveDaily.route.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc1b315d0baea0dd5abbac7dfd79ff11e198d2da
+--- /dev/null
++++ b/src/routes/liveDaily.route.ts
+@@ -0,0 +1,32 @@
++import { Router } from "express";
++import { z } from "zod";
++import { requireAuth, requireAdmin } from "../middleware/auth";
++import { liveDailyReport, liveDailyRooms } from "../services/liveDaily.service";
++import { performanceClient } from "../services/liveDailyProvider.service";
++import { ValidationError } from "../utils/errors";
++
++export const liveDailyRouter = Router();
++liveDailyRouter.use(requireAuth, requireAdmin, (_req, res, next) => {
++  res.set("Cache-Control", "private, no-store");
++  next();
++});
++const id=z.string().regex(/^\d{1,24}$/);
++const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
++const scope=z.object({advertiserId:id,storeId:id,from:date,to:date});
++const roomScope=scope.extend({day:date,creatorKey:z.string().min(1).max(500).regex(/^[A-Za-z0-9_-]+$/)});
++liveDailyRouter.get("/",async(req,res,next)=>{
++  try{
++    const input=scope.safeParse(req.query);
++    if(!input.success)throw new ValidationError("เลือกบัญชี ร้าน และช่วงวันที่สำหรับ LIVE Daily");
++    const args=input.data;
++    res.json(await liveDailyReport(performanceClient(args.advertiserId,90_000),args,args));
++  }catch(e){next(e);}
++});
++liveDailyRouter.get("/rooms",async(req,res,next)=>{
++  try{
++    const input=roomScope.safeParse(req.query);
++    if(!input.success)throw new ValidationError("ตัวกรองรายละเอียด LIVE ไม่ถูกต้อง");
++    const {day,creatorKey,...args}=input.data;
++    res.json(await liveDailyRooms(performanceClient(args.advertiserId,90_000),args,args,day,creatorKey));
++  }catch(e){next(e);}
++});
+diff --git a/src/services/liveDaily.service.test.ts b/src/services/liveDaily.service.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..786d00f38ff9ee43760053a4f7e3c187321c7768
+--- /dev/null
++++ b/src/services/liveDaily.service.test.ts
+@@ -0,0 +1,105 @@
++import { describe, expect, it, vi } from "vitest";
++import { checkLiveDailyRange, fillSyncedLiveIdentities, groupLiveDaily, groupLiveRooms, liveDailyReport, liveDailyRooms } from "./liveDaily.service";
++import type { TikTokMcp } from "./tiktokMcp.service";
++
++vi.mock("../db/dataSource", () => ({ AppDataSource: { isInitialized: false } }));
++
++const day="2026-12-03";
++const other="2026-12-04";
++const range={from:day,to:other};
++const scope={advertiserId:"619888991",storeId:"819888992"};
++const record=(campaign_id:string, m:Record<string,unknown>={}, stat_time_day=day)=>({
++  dimensions:{campaign_id,stat_time_day}, metrics:{cost:"10",gross_revenue:"50",orders:"2",live_views:"8",identity_id:"0",tt_account_name:"creator",...m}
++});
++const room=(room_id:string,m:Record<string,unknown>={})=>({
++  dimensions:{room_id,stat_time_day:day+" 00:00:00"},metrics:{cost:"4",gross_revenue:"11",orders:"1",live_name:"Room",...m}
++});
++describe("LIVE Daily",()=>{
++  it("merges one creator per day and recalculates ROI from totals, not row ratios",()=>{
++    const rows=groupLiveDaily([record("31"),record("32",{cost:"40",gross_revenue:"150"}),record("31",{},other)],range,other);
++    expect(rows).toHaveLength(2);
++    expect(rows[0]).toMatchObject({day:other,provisional:true,spend:10,roi:5});
++    expect(rows[1]).toMatchObject({day,creator:"creator",provisional:false,campaignCount:2,spend:50,gmv:200,orders:4,roi:4});
++  });
++  it("separates different identities with the same label, handles zero and unknown rows without implying zero spend",()=>{
++    const rows=groupLiveDaily([
++      record("31",{identity_id:"719"}),record("32",{identity_id:"720"}),
++      record("33",{tt_account_name:"",campaign_name:"not-a-creator",cost:null,gross_revenue:"1"}),
++      record("34",{tt_account_name:"",cost:"0",gross_revenue:"0",orders:"0",live_views:"0"}),
++    ],range,other);
++    expect(rows).toHaveLength(3);
++    expect(rows.filter(r=>r.creator==="creator")).toHaveLength(2);
++    expect(rows.find(r=>r.creator===null)).toMatchObject({spend:null,gmv:1,roi:null,campaignCount:1});
++  });
++  it("deduplicates repeated rows but rejects inconsistent totals for the same campaign/day",()=>{
++    expect(groupLiveDaily([record("30"),record("30")],range,other)[0]?.orders).toBe(2);
++    expect(()=>groupLiveDaily([record("30"),record("30",{orders:"3"})],range,other)).toThrow();
++  });
++  it("only fills placeholders from the same campaign and day with a nonconflicting identity",()=>{
++    const data=[record("30",{tt_account_name:"0"}),record("31",{identity_id:"99",tt_account_name:"0"}),record("30",{tt_account_name:"0"},other)];
++    const filled=fillSyncedLiveIdentities(data,[
++      {stat_date:day,campaign_id:"30",identity_id:"71",tt_account_name:"verified"},
++      {stat_date:day,campaign_id:"31",identity_id:"72",tt_account_name:"wrong"},
++    ]);
++    expect(groupLiveDaily(filled,range,other)).toEqual(expect.arrayContaining([
++      expect.objectContaining({day,creator:"verified",campaignCount:1}),
++      expect.objectContaining({day,creator:null,campaignCount:1}),
++      expect.objectContaining({day:other,creator:null,campaignCount:1}),
++    ]));
++    expect(JSON.stringify(filled)).not.toContain("wrong");
++  });
++  it("aggregates matching room IDs without double counting pagination copies",()=>{
++    expect(groupLiveRooms([{campaignId:"1",rows:[room("81"),room("81")]},{campaignId:"2",rows:[room("81",{cost:"6",gross_revenue:"24",orders:"3"})]}],day)).toEqual([
++      expect.objectContaining({roomId:"81",campaigns:2,spend:10,gmv:35,orders:4,roi:3.5})
++    ]);
++  });
++  it("rejects invalid, reversed, and over-limit date ranges",()=>{
++    for (const bad of [{from:"2026-02-30",to:day},{from:other,to:day},{from:"2026-10-11",to:day}]) {
++      expect(()=>checkLiveDailyRange(bad)).toThrow();
++    }
++  });
++  it("limits detailed room calls to the selected Creator's campaign, store and date",async()=>{
++    const call=vi.fn(async(tool:string,args:Record<string,unknown>)=>{
++      if(tool==="gmv_max_store_list_get")return {store_list:[{store_id:scope.storeId,store_name:"Shop"}]};
++      if(tool==="advertiser_info_get")return {list:[{advertiser_id:scope.advertiserId,timezone:"Asia/Bangkok"}]};
++      if((args.dimensions as string[]).includes("room_id"))return {list:[room("97")],page_info:{total_page:1}};
++      return {list:[record("30"),record("31",{tt_account_name:"different"})],page_info:{total_page:1}};
++    });
++    const client={call} as unknown as TikTokMcp;
++    const list=await liveDailyReport(client,scope,range);
++    const r=list.rows.find(x=>x.creator==="creator");
++    expect(r).toBeDefined();
++    expect(r).not.toHaveProperty("campaigns");
++    expect(list.days).toHaveLength(2);
++    expect(list.days.filter(d=>d.hasRows)).toHaveLength(1);
++    await expect(liveDailyRooms(client,scope,range,day,"wrong")).rejects.toMatchObject({httpStatus:404});
++    await expect(liveDailyReport(client,{...scope,storeId:"900"},range)).rejects.toMatchObject({httpStatus:403});
++    const rooms=await liveDailyRooms(client,scope,range,day,r!.key);
++    expect(call).toHaveBeenCalledWith("gmv_max_report_get",expect.objectContaining({store_ids:[scope.storeId],
++      start_date:day,end_date:day,dimensions:["room_id","stat_time_day"],filtering:{campaign_ids:["30"]}}));
++    expect(rooms).toMatchObject({partial:false,checked:1,total:1,rooms:[{roomId:"97"}]});
++  });
++  it("reads Creator LIVE all-shops sales, including sales on a zero-cost day, without treating missing data as zero",async()=>{
++    const creatorScope={advertiserId:"519888991",storeId:"0"};
++    const call=vi.fn(async(tool:string)=>{
++      if(tool==="advertiser_info_get")return {list:[{advertiser_id:creatorScope.advertiserId,timezone:"Asia/Bangkok"}]};
++      return {list:[
++        record("30",{identity_id:"100",gross_revenue:"0",orders:"0",all_shops_gross_revenue:"89.25",all_shops_orders:"3"}),
++        record("30",{identity_id:"100",cost:"0",live_views:"0",gross_revenue:"0",orders:"0",all_shops_gross_revenue:"8.75",all_shops_orders:"1"},other),
++        record("31",{identity_id:"200",tt_account_name:"missing",gross_revenue:"0",orders:"0"}),
++        record("32",{identity_id:"300",tt_account_name:"no sales",all_shops_gross_revenue:"0",all_shops_orders:"0"}),
++      ],page_info:{total_page:1}};
++    });
++    const result=await liveDailyReport({call} as unknown as TikTokMcp,creatorScope,range);
++    expect(call).toHaveBeenCalledWith("gmv_max_report_get",expect.objectContaining({
++      store_ids:["0"],metrics:["cost","all_shops_gross_revenue","all_shops_orders","live_views","tt_account_name","identity_id"]
++    }));
++    expect(result.rows).toEqual(expect.arrayContaining([
++      expect.objectContaining({day,creator:"creator",spend:10,gmv:89.25,orders:3,roi:8.925}),
++      expect.objectContaining({day:other,creator:"creator",spend:0,gmv:8.75,orders:1,roi:null}),
++      expect.objectContaining({creator:"missing",gmv:null,orders:null,roi:null}),
++      expect.objectContaining({creator:"no sales",gmv:0,orders:0,roi:0}),
++    ]));
++  });
++
++});
+diff --git a/src/services/liveDaily.service.ts b/src/services/liveDaily.service.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dfcd0ab76ef4d215183faf6a0e1683bf5fd80bc
+--- /dev/null
++++ b/src/services/liveDaily.service.ts
+@@ -0,0 +1,311 @@
++import { AppDataSource } from "../db/dataSource";
++import { asObject, type TikTokMcp } from "./tiktokMcp.service";
++import { AppError, ValidationError } from "../utils/errors";
++import { performanceAccount, performanceStores, sharedPerformanceRequest, type DateRange } from "./liveDailyProvider.service";
++
++const dayMs = 86_400_000;
++export const maxLiveDailyDays = 14;
++const campaignMetrics = ["cost", "gross_revenue", "orders", "live_views", "tt_account_name", "identity_id"];
++// Creator LIVE is not bound to one shop. The shop-scoped metrics can be zero
++// even when its campaign made sales. Request the documented all-shops fields.
++const creatorCampaignMetrics = ["cost", "all_shops_gross_revenue", "all_shops_orders", "live_views", "tt_account_name", "identity_id"];
++function useCreatorSales(rows: Wire[]): Wire[] {
++  return rows.map(row => ({ ...row, metrics: { ...row.metrics,
++    gross_revenue: row.metrics.all_shops_gross_revenue, orders: row.metrics.all_shops_orders,
++  } }));
++}
++const roomMetrics = ["cost", "gross_revenue", "orders", "live_name", "live_status", "live_launched_time", "live_duration"];
++type Scope = { advertiserId: string; storeId: string };
++type Totals = { spend: number | null; gmv: number | null; orders: number | null; roi: number | null };
++type Campaign = Totals & { day: string; campaignId: string; creatorId: string | null; creator: string | null; views: number | null; identityKind?: IdentityKind };
++type Creator = Totals & { key: string; day: string; creator: string | null; campaignCount: number; provisional: boolean; campaigns: Campaign[]; identityKind?: IdentityKind };
++type Room = Totals & { roomId: string; title: string | null; startsAt: string | null; duration: string | null; status: string | null; campaigns: number };
++type CampaignReport = { today: string; rows: Creator[]; fetchTime: string };
++type Wire = { dimensions: Record<string, unknown>; metrics: Record<string, unknown> };
++type Reporting = Pick<TikTokMcp, "call">;
++type IdentityLookup = { stat_date:string; campaign_id:string; identity_id:unknown; tt_account_name:unknown };
++export function fillSyncedLiveIdentities(rows:Wire[], snapshots:IdentityLookup[]) {
++  const exact=new Map(snapshots.map(row=>[row.stat_date+":"+row.campaign_id,row]));
++  return rows.map(row=>{
++    const m=row.metrics;
++    if(str(m.tt_account_name)&&identity(m.identity_id)) return row;
++    const read=exact.get(toDay(row.dimensions.stat_time_day)+":"+id(row.dimensions.campaign_id));
++    if(!read)return row;
++    const recordedId=identity(read.identity_id);
++    const reportedId=identity(m.identity_id);
++    // Never attach a name from one identity to a different reported identity.
++    if(reportedId && recordedId!==reportedId)return row;
++    const recordedName=str(read.tt_account_name);
++    const reportedName=str(m.tt_account_name);
++    if(reportedName && recordedName && reportedName.normalize("NFC").toLowerCase()!==recordedName.normalize("NFC").toLowerCase())return row;
++    return {dimensions:row.dimensions,metrics:{...m,identity_id:reportedId??recordedId,tt_account_name:reportedName??recordedName}};
++  });
++}
++
++async function fillFromSyncedCampaigns(rows:Wire[],scope:Scope,range:DateRange) {
++  if(!AppDataSource.isInitialized)return rows;
++  const unresolved=[...new Set(rows.filter(({metrics:m})=>
++    (!str(m.tt_account_name)||!identity(m.identity_id))&&shouldShow(totals(m),val(m.live_views))
++  ).map(r=>id(r.dimensions.campaign_id)).filter((v):v is string=>v!==null))];
++  if(!unresolved.length)return rows;
++  try{
++    const snapshots:IdentityLookup[]=await AppDataSource.query(
++      `SELECT stat_date::text AS stat_date,campaign_id,identity_id,tt_account_name
++         FROM report_campaign_daily
++        WHERE advertiser_id=$1 AND store_id=$2 AND stat_date BETWEEN $3::date AND $4::date
++          AND promotion_type='LIVE' AND campaign_id=ANY($5::text[])`,
++      [scope.advertiserId,scope.storeId,range.from,range.to,unresolved]);
++    return fillSyncedLiveIdentities(rows,snapshots);
++  }catch{return rows;}
++}
++type IdentityKind = "shop" | "creator";
++type VerifiedIdentity = { id: string; name: string; kind: IdentityKind };
++const identityCache = new Map<string, { until: number; value: VerifiedIdentity }>();
++
++const displayIdentity = (row: Record<string, unknown>) => {
++  const raw = str(row.user_name ?? row.username, 120);
++  const label = raw ? "@" + raw.replace(/^@/, "") : str(row.display_name, 120);
++  return label && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(label) ? label : null;
++};
++
++export async function readCampaignLiveIdentity(client: Reporting, scope: Scope, campaign: string): Promise<VerifiedIdentity | null> {
++  const d = await client.call("campaign_gmv_max_info_get", { advertiser_id: scope.advertiserId, campaign_id: campaign });
++  if (d.advertiser_id !== scope.advertiserId || d.campaign_id !== campaign ||
++    d.store_id !== scope.storeId || d.shopping_ads_type !== "LIVE" ||
++    !Array.isArray(d.identity_list) || d.identity_list.length !== 1) return null;
++  const source = asObject(d.identity_list[0]);
++  const wanted = identity(source.identity_id), kind = source.identity_type;
++  if (!wanted || (source.store_id != null && source.store_id !== scope.storeId)) return null;
++  const matchingScope = (row: Record<string, unknown>) =>
++    (row.advertiser_id == null || row.advertiser_id === scope.advertiserId) &&
++    (row.store_id == null || row.store_id === scope.storeId);
++  if (kind === "TTS_TT") {
++    if (scope.storeId === "0") return null;
++    const bc = id(d.store_authorized_bc_id);
++    if (!bc) return null;
++    const records = await client.call("gmv_max_identity_get", { advertiser_id: scope.advertiserId,
++      store_id: scope.storeId, store_authorized_bc_id: bc });
++    if (!matchingScope(records) || !Array.isArray(records.identity_list)) return null;
++    const matches = records.identity_list.map(asObject).filter(row =>
++      matchingScope(row) && row.identity_id === wanted && row.identity_type === kind);
++    const name = matches.length === 1 ? displayIdentity(matches[0]!) : null;
++    return name ? { id: wanted, name, kind: "shop" } : null;
++  }
++  if (kind !== "TT_USER" && kind !== "BC_AUTH_TT" && kind !== "AUTH_CODE") return null;
++  const bc = id(source.identity_authorized_bc_id);
++  if (kind === "BC_AUTH_TT" && !bc) return null;
++  const d2 = await client.call("identity_info_get", { advertiser_id: scope.advertiserId, identity_id: wanted, identity_type: kind,
++    ...(bc ? { identity_authorized_bc_id: bc } : {}) });
++  const x = asObject(d2.identity_info);
++  if (!matchingScope(d2) || !matchingScope(x) || x.identity_id !== wanted || x.identity_type !== kind ||
++    (x.identity_authorized_bc_id != null && x.identity_authorized_bc_id !== bc)) return null;
++  const name = displayIdentity(x);
++  return name ? { id: wanted, name, kind: "creator" } : null;
++}
++
++async function fillFromCampaignIdentity(client: Reporting, rows: Wire[], scope: Scope) {
++  const campaigns = [...new Set(rows.flatMap(({ dimensions, metrics: m }) => {
++    const campaign = id(dimensions.campaign_id);
++    return campaign && !str(m.tt_account_name) && shouldShow(totals(m), val(m.live_views)) ? [campaign] : [];
++  }))].slice(0, 48);
++  const found = new Map<string, VerifiedIdentity>();
++  for (let i = 0; i < campaigns.length; i += 3) {
++    await Promise.all(campaigns.slice(i, i + 3).map(async campaign => {
++      const key = JSON.stringify([scope.advertiserId, scope.storeId, campaign]);
++      const old = identityCache.get(key);
++      const fresh = old && old.until > Date.now();
++      const value = fresh ? old.value : await readCampaignLiveIdentity(client, scope, campaign).catch(() => null);
++      if (!value) return;
++      if (!fresh) {
++        if (identityCache.size >= 200) identityCache.delete(identityCache.keys().next().value!);
++        identityCache.set(key, { value, until: Date.now() + 300_000 });
++      }
++      found.set(campaign, value);
++    }));
++  }
++  return rows.map(row => {
++    if (str(row.metrics.tt_account_name)) return row;
++    const value = found.get(id(row.dimensions.campaign_id) ?? "");
++    const known = identity(row.metrics.identity_id);
++    return value && (!known || known === value.id) ? { ...row, metrics: { ...row.metrics,
++      identity_id: value.id, tt_account_name: value.name, identityKind: value.kind } } : row;
++  });
++}
++const noData = (): never => { throw new AppError("TikTok ส่งข้อมูล LIVE ไม่ครบ กรุณาลองใหม่", "TIKTOK_LIVE_DAILY_SHAPE", 502); };
++const str = (v: unknown, max = 200) => typeof v === "string" && v.trim() && !["-", "—", "0", "-1", "null", "n/a", "unknown"].includes(v.trim().toLowerCase()) ? v.trim().slice(0,max) : null;
++const id = (v: unknown) => typeof v === "string" && /^[0-9]{1,24}$/.test(v) && v !== "0" ? v : null;
++const identity = (v: unknown) => typeof v === "string" && !["0","-1","-","_"].includes(v) && /^[A-Za-z0-9_-]{1,96}$/.test(v) ? v : null;
++const val = (v: unknown) => {
++  if (typeof v !== "number" && (typeof v !== "string" || !v.trim())) return null;
++  const n = Number(v);
++  return Number.isFinite(n) ? n : null;
++};
++export function checkLiveDailyRange({from,to}:DateRange) {
++  const parse = (s:string) => {
++    const stamp = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(s) : NaN;
++    return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10) === s ? stamp : NaN;
++  };
++  const n = (parse(to)-parse(from))/dayMs+1;
++  if (!Number.isInteger(n) || n < 1 || n > maxLiveDailyDays) {
++    throw new ValidationError("LIVE Daily ต้องเลือกช่วงวันที่จริง ไม่เกิน 14 วัน");
++  }
++}
++const toDay = (v:unknown) => typeof v === "string" ? v.slice(0,10) : "";
++const totals = (m:Record<string,unknown>):Totals => derive(val(m.cost),val(m.gross_revenue),val(m.orders));
++function derive(spend:number|null,gmv:number|null,orders:number|null):Totals {
++  return {spend,gmv,orders,roi:spend!==null&&spend>0&&gmv!==null?gmv/spend:null};
++}
++function accumulate(rows:Totals[]):Totals {
++  const sum = (field:"spend"|"gmv"|"orders") => rows.length && rows.every(r=>r[field]!==null)
++    ? rows.reduce((total,r)=>total+(r[field]??0),0) : null;
++  return derive(sum("spend"),sum("gmv"),sum("orders"));
++}
++const shouldShow = (m: Totals, views: number | null = null) => [m.spend,m.gmv,m.orders,views].some(v=>v!==null && v!==0);
++const wireKey = (s:string) => Buffer.from(s,"utf8").toString("base64url");
++export function groupLiveDaily(input:Wire[], range:DateRange, today:string):Creator[] {
++  const unique = new Map<string,Campaign>();
++  const order = new Set<string>();
++  for (const {dimensions:d,metrics:m} of input) {
++    const day=toDay(d.stat_time_day), campaignId=id(d.campaign_id);
++    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !campaignId || day<range.from || day>range.to) noData();
++    if (!campaignId) continue;
++    const t=totals(m), views=val(m.live_views);
++    const occurrence=day+":"+campaignId;
++    const row={...t,day,campaignId,views,creatorId:identity(m.identity_id),creator:str(m.tt_account_name),
++      ...(m.identityKind === "shop" ? { identityKind: "shop" as const } : m.identityKind === "creator" ? { identityKind: "creator" as const } : {})};
++    const old=unique.get(occurrence);
++    if (old && JSON.stringify(old)!==JSON.stringify(row)) noData();
++    unique.set(occurrence,row);
++    order.add(occurrence);
++  }
++  const groups = new Map<string,Campaign[]>();
++  for (const occurrence of order) {
++    const row=unique.get(occurrence)!;
++    if (!shouldShow(row,row.views)) continue;
++    // Only provider identity is authoritative. Avoid merging two known different IDs by display name.
++    // A row without an ID may still show TikTok's own label, although it stays separate from IDs.
++    const creatorKey=row.creatorId?"id:"+row.creatorId:row.creator?"name:"+row.creator.normalize("NFC").toLowerCase():"unknown";
++    const key=row.day+":"+creatorKey;
++    const list=groups.get(key)??[];
++    list.push(row);
++    groups.set(key,list);
++  }
++  return [...groups].map(([key,campaigns])=>{
++    const day=campaigns[0]!.day;
++    const names=[...new Set(campaigns.map(x=>x.creator).filter((n):n is string=>n!==null))];
++    return {key:wireKey(key),day,creator:names[0]??null,identityKind:campaigns.find(c=>c.identityKind)?.identityKind,campaignCount:campaigns.length,provisional:day===today,campaigns,...accumulate(campaigns)};
++  }).sort((a,b)=>b.day.localeCompare(a.day)||(b.spend??-Infinity)-(a.spend??-Infinity)||(a.creator??"").localeCompare(b.creator??""));
++}
++
++async function pages(client:Reporting,params:Record<string,unknown>, limit:number, tolerateCap=false, size=1000) {
++  const rows:Wire[]=[];
++  for(let page=1;page<=limit;page++){
++    const result=await client.call("gmv_max_report_get",{...params,page,page_size:size});
++    const list=result.list;
++    if(!Array.isArray(list)) return noData();
++    for(const raw of list) {
++      const row=asObject(raw);
++      const dimensions=asObject(row.dimensions), metrics=asObject(row.metrics);
++      if(!Object.keys(dimensions).length || !Object.keys(metrics).length) return noData();
++      rows.push({dimensions,metrics});
++    }
++    const info=asObject(result.page_info);
++    const last=val(info.total_page);
++    const returnedSize=val(info.page_size)??size;
++    if(last!==null ? page>=last : list.length<returnedSize) return {rows,truncated:false};
++  }
++  if(tolerateCap) return {rows,truncated:true};
++  throw new AppError("ช่วงนี้มีข้อมูล LIVE มากเกินไป โปรดลองเลือกช่วงสั้นลง", "TIKTOK_LIVE_DAILY_LIMIT", 422);
++}
++
++const bounds = (s:Scope,r:DateRange) => ({advertiser_id:s.advertiserId,store_ids:[s.storeId],start_date:r.from,end_date:r.to});
++function todayIn(timezone:string|null) {
++  const format=(timeZone:string)=>new Intl.DateTimeFormat("sv-SE",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
++  try {return format(timezone??"Asia/Bangkok");} catch{return format("Asia/Bangkok");}
++}
++
++const cache=new Map<string,{until:number; value:CampaignReport}>();
++async function scopedCampaigns(client:TikTokMcp,scope:Scope,range:DateRange):Promise<CampaignReport> {
++  checkLiveDailyRange(range);
++  // "0" is TikTok's Creator LIVE scope, not a named shop. The authenticated
++  // route still validates and allowlists the advertiser before any provider read.
++  if (scope.storeId !== "0") {
++    const stores=await performanceStores(client,scope.advertiserId);
++    if(!stores.some(x=>x.id===scope.storeId)) throw new AppError("ร้านนี้ไม่อยู่ในบัญชีที่ได้รับอนุญาต", "TIKTOK_LIVE_DAILY_STORE",403);
++  }
++  const key=JSON.stringify([scope.advertiserId,scope.storeId,range.from,range.to]);
++  const old=cache.get(key);
++  if(old && old.until>Date.now()) return old.value;
++  return sharedPerformanceRequest("live-daily:"+key,async()=>{
++    const [account,report]=await Promise.all([
++      performanceAccount(client,scope.advertiserId),
++      pages(client,{...bounds(scope,range),dimensions:["campaign_id","stat_time_day"],metrics:scope.storeId==="0"?creatorCampaignMetrics:campaignMetrics,filtering:{gmv_max_promotion_types:["LIVE"]}},8),
++    ]);
++    const today=todayIn(account.timezone);
++    const rows=scope.storeId==="0"?useCreatorSales(report.rows):report.rows;
++    const value={today,rows:groupLiveDaily(await fillFromCampaignIdentity(client,await fillFromSyncedCampaigns(rows,scope,range),scope),range,today),fetchTime:new Date().toISOString()};
++    if(cache.size>=30) cache.delete(cache.keys().next().value!);
++    cache.set(key,{until:Date.now()+60_000,value});
++    return value;
++  });
++}
++
++export async function liveDailyReport(client:TikTokMcp,scope:Scope,range:DateRange) {
++  const result=await scopedCampaigns(client,scope,range);
++  const days:string[]=[];
++  for(let t=Date.parse(range.from);t<=Date.parse(range.to);t+=dayMs) days.push(new Date(t).toISOString().slice(0,10));
++  const {rows,today,fetchTime}=result;
++  return {
++    today, fetchTime,
++    days:days.map(day=>({day,provisional:day===today,hasRows:rows.some(row=>row.day===day)})),
++    rows:rows.map(({campaigns:_, ...row})=>row),
++  };
++}
++
++export function groupLiveRooms(input:Array<{campaignId:string; rows:Wire[]}>,day:string):Room[] {
++  const items = new Map<string,{meta:Omit<Room,keyof Totals|"campaigns">; sums:Totals[]}>();
++  for (const {rows} of input) {
++    const seen=new Set<string>();
++    for (const {dimensions:d,metrics:m} of rows) {
++      const roomId=id(d.room_id);
++      if (!roomId || toDay(d.stat_time_day)!==day || seen.has(roomId)) continue;
++      seen.add(roomId);
++      const item=items.get(roomId)??{
++        meta:{roomId,title:str(m.live_name),startsAt:str(m.live_launched_time,40),duration:str(m.live_duration,40),status:str(m.live_status,20)},
++        sums:[],
++      };
++      item.sums.push(totals(m));
++      items.set(roomId,item);
++    }
++  }
++  return [...items.values()].map(i=>({...i.meta,...accumulate(i.sums),campaigns:i.sums.length}))
++    .sort((a,b)=>(a.startsAt??"").localeCompare(b.startsAt??"")||a.roomId.localeCompare(b.roomId));
++}
++
++export async function liveDailyRooms(client:TikTokMcp, scope:Scope, range:DateRange, day:string, creatorKey:string) {
++  const selected=await scopedCampaigns(client,scope,range);
++  const row=selected.rows.find(r=>r.day===day&&r.key===creatorKey);
++  if (!row) throw new AppError("ไม่พบ Creator ตามตัวกรองนี้", "TIKTOK_LIVE_DAILY_ROW",404);
++  return sharedPerformanceRequest("live-rooms:"+JSON.stringify([scope,range,day,creatorKey]),async()=>{
++    const roomData:Array<{campaignId:string;rows:Wire[]}>=[];
++    let checked=0;
++    let partial=false;
++    const targets=row.campaigns.slice(0,10);
++    for (let i=0;i<targets.length;i+=2) {
++      await Promise.all(targets.slice(i,i+2).map(async ({campaignId})=>{
++        try {
++          const reply=await pages(client,{...bounds(scope,{from:day,to:day}),dimensions:["room_id","stat_time_day"],metrics:roomMetrics,filtering:{campaign_ids:[campaignId]}},4,true,250);
++          if(reply.truncated || !reply.rows.length) partial=true;
++          checked++;
++          roomData.push({campaignId,rows:reply.rows});
++        } catch (e) {
++          if(e instanceof AppError && e.code==="TIKTOK_MCP_AUTH") throw e;
++          partial=true;
++        }
++      }));
++    }
++    const rooms=groupLiveRooms(roomData,day);
++    // The room lists and campaign aggregates can use different attribution windows.
++    return {rooms,checked,total:row.campaignCount,partial:partial||checked<row.campaignCount};
++  });
++}
+diff --git a/src/services/liveDailyProvider.service.ts b/src/services/liveDailyProvider.service.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..11cb94d5ae4336edba54577a1f09096b4f050d3c
+--- /dev/null
++++ b/src/services/liveDailyProvider.service.ts
+@@ -0,0 +1,75 @@
++// Read-only, allowlisted provider for LIVE Daily.
++import { AppError } from "../utils/errors";
++import { productionMcpAccess } from "./tiktokMcpOAuth.service";
++import { asObject, TikTokMcp } from "./tiktokMcp.service";
++type Input = Record<string, unknown>;
++export type DateRange = { from: string; to: string };
++type StoreOption = { id: string; name: string; businessCenterId: string };
++const shopDirectory = new Map<string, { expires: number; stores: StoreOption[] }>();
++const requests = new Map<string, Promise<unknown>>();
++const upstreamShape = () => new AppError("TikTok returned incomplete LIVE data", "TIKTOK_REPORT_INCOMPLETE", 502);
++
++export function sharedPerformanceRequest<T>(key: string, load: () => Promise<T>): Promise<T> {
++  const existing = requests.get(key) as Promise<T> | undefined;
++  if (existing) return existing;
++  if (requests.size >= 8) {
++    throw new AppError("รายงานกำลังประมวลผลหลายรายการ ลองอีกครั้งในสักครู่", "PERFORMANCE_BUSY", 429);
++  }
++  const promise = load().finally(() => { requests.delete(key); });
++  requests.set(key, promise);
++  return promise;
++}
++
++export function performanceClient(advertiserId?: string, timeoutMs?: number): TikTokMcp {
++  const token = process.env.TIKTOK_MCP_CREDENTIAL_MODE==="local" ? process.env.TIKTOK_MCP_ACCESS_TOKEN?.trim() : productionMcpAccess;
++  const ids = (process.env.TIKTOK_MCP_ADVERTISER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
++  if (!token || ids.length === 0 || ids.some(id => !/^\d{1,24}$/.test(id))) {
++    throw new AppError("ผู้ดูแลต้องตั้งค่า TikTok MCP และบัญชีโฆษณาที่อนุญาตบนเซิร์ฟเวอร์", "TIKTOK_MCP_NOT_CONFIGURED", 503);
++  }
++  if (advertiserId && !ids.includes(advertiserId)) {
++    throw new AppError("บัญชีโฆษณานี้ยังไม่ได้เปิดให้ใช้ใน Performance Dashboard", "PERFORMANCE_ADVERTISER_FORBIDDEN", 403);
++  }
++  return new TikTokMcp(token, fetch, timeoutMs);
++}
++
++function identifier(value: unknown): string {
++  return typeof value === "string" && /^\d{1,24}$/.test(value) ? value : "";
++}
++
++function label(value: unknown): string {
++  return typeof value === "string" && value.trim() && value.trim() !== "-" ? value.trim() : "";
++}
++
++function records(data: Input, key: string): Input[] {
++  if (!Array.isArray(data[key])) throw upstreamShape();
++  return data[key].map(asObject);
++}
++
++export async function performanceAccount(client: TikTokMcp, advertiserId: string) {
++  const data = await client.call("advertiser_info_get", {
++    advertiser_ids: [advertiserId], fields: ["advertiser_id", "currency", "timezone"],
++  });
++  const account = records(data, "list").find(row => row.advertiser_id === advertiserId);
++  if (!account) throw new AppError("TikTok ไม่คืนรายละเอียดบัญชีนี้ ตรวจสอบสิทธิ์ของ MCP", "TIKTOK_ACCOUNT_UNAVAILABLE", 502);
++  const currency = label(account.currency);
++  return { currency: /^[A-Z]{3}$/.test(currency) ? currency : null, timezone: label(account.timezone) || null };
++}
++
++export async function performanceStores(client: TikTokMcp, advertiserId: string): Promise<StoreOption[]> {
++  const cached = shopDirectory.get(advertiserId);
++  if (cached && cached.expires > Date.now()) return cached.stores;
++  return sharedPerformanceRequest(`stores:${advertiserId}`, async () => {
++    const data = await client.call("gmv_max_store_list_get", { advertiser_id: advertiserId });
++    const shops = new Map<string, StoreOption>();
++    for (const row of records(data, "store_list")) {
++      const id = identifier(row.store_id);
++      if (id) shops.set(id, {
++        id, name: label(row.store_name) || id,
++        businessCenterId: identifier(row.store_authorized_bc_id) || identifier(asObject(row.store_authorized_bc_info).bc_id),
++      });
++    }
++    const stores = [...shops.values()].sort((a, b) => a.name.localeCompare(b.name));
++    shopDirectory.set(advertiserId, { expires: Date.now() + 60_000, stores });
++    return stores;
++  });
++}
+diff --git a/src/services/tiktokMcp.service.ts b/src/services/tiktokMcp.service.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b796e9ba0156fe64fc5d4ea129af353493c2cc50
+--- /dev/null
++++ b/src/services/tiktokMcp.service.ts
+@@ -0,0 +1,215 @@
++import { setTimeout as delay } from "node:timers/promises";
++import { AppError } from "../utils/errors";
++
++const endpoint = "https://business-api.tiktok.com/open_mcp/tt-ads-mcp-flat";
++const protocol = "2025-03-26";
++const readTools = [
++  "bc_asset_get", "auth_advertiser_get", "advertiser_info_get", "report_integrated_get", "advertiser_balance_get",
++  "gmv_max_store_list_get", "gmv_max_report_get", "store_product_get",
++  "creative_report_get", "gmv_max_identity_get", "gmv_max_video_get",
++  "file_video_ad_info", "identity_video_info", "ad_get", "identity_video_get", "campaign_get", "campaign_gmv_max_info_get", "identity_info_get",
++] as const;
++
++type ReadTool = (typeof readTools)[number];
++type ObjectRecord = Record<string, unknown>;
++
++export function asObject(value: unknown): ObjectRecord {
++  return value && typeof value === "object" && !Array.isArray(value) ? value as ObjectRecord : {};
++}
++
++function upstreamError(details?: ObjectRecord) {
++  return new AppError("TikTok ไม่สามารถส่งผลรายงานได้ในขณะนี้ ลองรีเฟรชอีกครั้ง", "TIKTOK_MCP_ERROR", 502, details);
++}
++
++function temporaryError(details?: ObjectRecord) {
++  return new AppError("TikTok ตอบช้าหรือขัดข้องชั่วคราว ลองรีเฟรชอีกครั้ง", "TIKTOK_MCP_TEMPORARY", 502, details);
++}
++
++function throttleError(details?: ObjectRecord) {
++  return new AppError("TikTok จำกัดจำนวนคำขอชั่วคราว กรุณารอสักครู่", "TIKTOK_MCP_THROTTLED", 429, details);
++}
++
++let cooldownUntil = 0;
++
++async function readRpc(response: Response, id: number): Promise<ObjectRecord> {
++  if (!response.headers.get("content-type")?.includes("text/event-stream")) {
++    return asObject(await response.json());
++  }
++  const stream = response.body?.getReader();
++  if (!stream) throw upstreamError();
++  const decoder = new TextDecoder();
++  let buffer = "";
++  try {
++    for (;;) {
++      const { done, value } = await stream.read();
++      buffer += decoder.decode(value, { stream: !done });
++      const events = buffer.split(/\r?\n\r?\n/);
++      buffer = events.pop() ?? "";
++      if (done && buffer) events.push(buffer);
++      for (const event of events) {
++        const data = event.split(/\r?\n/).filter(line => line.startsWith("data:"))
++          .map(line => line.slice(5).trimStart()).join("\n");
++        if (!data) continue;
++        const message = asObject(JSON.parse(data));
++        if (message.id === id) return message;
++      }
++      if (done) throw upstreamError();
++    }
++  } finally {
++    void stream.cancel().catch(() => undefined);
++  }
++}
++
++type Connection = { session?: string; negotiated: string; initialized?: Promise<void>; access: Promise<string> };
++type AccessProvider = (rejected?: string) => Promise<string>;
++
++export class TikTokMcp {
++  private connection?: Connection;
++  private requestId = 0;
++  private readonly deadline: AbortSignal;
++
++  constructor(private readonly credential: string | AccessProvider, private readonly send: typeof fetch = fetch, timeoutMs = 52_000) {
++    this.deadline = AbortSignal.timeout(timeoutMs);
++  }
++
++  private connect(rejected?: string): Connection {
++    const access = typeof this.credential === "string" ? Promise.resolve(this.credential) : this.credential(rejected);
++    return { negotiated: protocol, access };
++  }
++
++  private async rpc(connection: Connection, method: string, params?: ObjectRecord, notification = false): Promise<ObjectRecord> {
++    const id = ++this.requestId;
++    try {
++      const response = await this.send(endpoint, {
++        method: "POST",
++        redirect: "error",
++        signal: AbortSignal.any([this.deadline, AbortSignal.timeout(15_000)]),
++        headers: {
++          Authorization: `Bearer ${await connection.access}`,
++          Accept: "application/json, text/event-stream",
++          "Content-Type": "application/json",
++          ...(method !== "initialize" ? { "MCP-Protocol-Version": connection.negotiated } : {}),
++          ...(connection.session ? { "Mcp-Session-Id": connection.session } : {}),
++        },
++        body: JSON.stringify({ jsonrpc: "2.0", ...(notification ? {} : { id }), method, ...(params ? { params } : {}) }),
++      });
++      if (response.status === 401 || response.status === 403) {
++        void response.body?.cancel().catch(() => undefined);
++        if (response.status === 401) throw new AppError("สิทธิ์เชื่อมต่อ TikTok ถูกปฏิเสธ", "TIKTOK_MCP_HTTP_401", 502);
++        throw new AppError("TikTok ปฏิเสธสิทธิ์ของการเชื่อมต่อ MCP", "TIKTOK_MCP_AUTH", 502);
++      }
++      if (response.status === 429) {
++        const seconds = Number(response.headers.get("retry-after"));
++        throw throttleError({ retryAfterMs: Number.isFinite(seconds) && seconds > 0 ? Math.min(8_000, seconds * 1_000) : 0 });
++      }
++      if (response.status >= 500) throw temporaryError({ method, httpStatus: response.status });
++      if (!response.ok) throw upstreamError({ method, httpStatus: response.status });
++      if (notification) {
++        void response.body?.cancel().catch(() => undefined);
++        return {};
++      }
++      if (method === "initialize") connection.session = response.headers.get("mcp-session-id") ?? undefined;
++      const message = await readRpc(response, id);
++      if (message.error) {
++        const rpcError = asObject(message.error);
++        const details = { method, rpcCode: rpcError.code };
++        if (typeof rpcError.message === "string" && /QPS|rate limit|too many requests/i.test(rpcError.message)) {
++          throw throttleError(details);
++        }
++        if (rpcError.code === -32603 || rpcError.code === -32000) throw temporaryError(details);
++        throw upstreamError(details);
++      }
++      if (message.id !== id || !message.result) throw upstreamError({ method });
++      return asObject(message.result);
++    } catch (error) {
++      if (error instanceof AppError) throw error;
++      if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
++        throw temporaryError({ method });
++      }
++      throw upstreamError({ method });
++    }
++  }
++
++  private async initialize(connection: Connection): Promise<void> {
++    const result = await this.rpc(connection, "initialize", {
++      protocolVersion: protocol, capabilities: {}, clientInfo: { name: "whalebuddy-performance", version: "1.0.0" },
++    });
++    if (typeof result.protocolVersion !== "string") throw upstreamError();
++    connection.negotiated = result.protocolVersion;
++    await this.rpc(connection, "notifications/initialized", undefined, true);
++  }
++
++  async call(name: ReadTool, args: ObjectRecord): Promise<ObjectRecord> {
++    if (!readTools.includes(name)) throw upstreamError();
++    let refreshed = false;
++    for (let attempt = 0; ; attempt += 1) {
++      const remaining = cooldownUntil - Date.now();
++      if (remaining > 0) await delay(remaining + Math.random() * 250);
++      if (this.deadline.aborted) throw temporaryError({ tool: name });
++      try {
++        const connection = this.connection ??= this.connect();
++        try {
++          return await this.callWithConnection(connection, name, args);
++        } catch (error) {
++          if (!(error instanceof AppError) || error.code !== "TIKTOK_MCP_HTTP_401" ||
++            typeof this.credential !== "function" || this.deadline.aborted || refreshed) throw error;
++          refreshed = true;
++          const rejected = await connection.access;
++          if (this.connection === connection) this.connection = this.connect(rejected);
++          return await this.callWithConnection(this.connection ??= this.connect(rejected), name, args);
++        }
++      } catch (error) {
++        const throttled = error instanceof AppError && error.code === "TIKTOK_MCP_THROTTLED";
++        if (throttled) {
++          const wait = Math.max(1_000 * (attempt + 1), Number(error.details?.retryAfterMs) || 0);
++          cooldownUntil = Math.max(cooldownUntil, Date.now() + wait);
++        }
++        if (!(error instanceof AppError) || (!throttled && error.code !== "TIKTOK_MCP_TEMPORARY") ||
++          attempt >= 2 || this.deadline.aborted) throw error;
++        if (!throttled) await delay(450 * (attempt + 1));
++      }
++    }
++  }
++
++  private async callWithConnection(connection: Connection, name: ReadTool, args: ObjectRecord) {
++    connection.initialized ??= this.initialize(connection).catch(error => {
++      connection.initialized = undefined;
++      connection.session = undefined;
++      throw error;
++    });
++    await connection.initialized;
++    const result = await this.rpc(connection, "tools/call", { name, arguments: args });
++    const structured = result.structuredContent;
++    let value = asObject(structured).code !== undefined ? structured : undefined;
++    if (!value && Array.isArray(result.content)) {
++      for (const item of result.content.map(asObject)) {
++        if (item.type !== "text" || typeof item.text !== "string") continue;
++        try {
++          const parsed: unknown = JSON.parse(item.text);
++          if (asObject(parsed).code !== undefined) { value = parsed; break; }
++        } catch { /* Other text blocks can accompany the provider response. */ }
++      }
++    }
++    const envelope = asObject(value);
++    const providerCode = Number(envelope.code);
++    const requestId = typeof envelope.request_id === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(envelope.request_id)
++      ? envelope.request_id : undefined;
++    const details = { tool: name, providerCode: Number.isFinite(providerCode) ? providerCode : undefined, requestId };
++    const message = typeof envelope.message === "string" ? envelope.message :
++      result.isError && Array.isArray(result.content)
++        ? result.content.map(asObject).filter(item => item.type === "text" && typeof item.text === "string")
++          .map(item => item.text).join(" ")
++        : "";
++    if (/QPS|rate limit|too many requests/i.test(message)) throw throttleError(details);
++    if (providerCode === 40001 || /permission denied|not authori[sz]ed/i.test(message)) {
++      throw new AppError("TikTok ปฏิเสธสิทธิ์ของบัญชีหรือร้านสำหรับรายงานนี้", "TIKTOK_MCP_AUTH", 502, details);
++    }
++    if (providerCode === 52404 || /internal error|temporarily unavailable/i.test(message)) throw temporaryError(details);
++    if (providerCode === 40002) {
++      throw new AppError("TikTok ไม่รองรับตัวกรองหรือตัวชี้วัดของรายงานนี้", "TIKTOK_MCP_QUERY", 502, details);
++    }
++    if (result.isError || (envelope.code !== 0 && envelope.code !== "0")) throw upstreamError(details);
++    if (!envelope.data || typeof envelope.data !== "object" || Array.isArray(envelope.data)) throw upstreamError(details);
++    return asObject(envelope.data);
++  }
++}
+diff --git a/src/services/tiktokMcpOAuth.service.ts b/src/services/tiktokMcpOAuth.service.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cccd7d2073ba5bb2bd07796f1b368c9bee35606
+--- /dev/null
++++ b/src/services/tiktokMcpOAuth.service.ts
+@@ -0,0 +1,155 @@
++import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
++import { z } from "zod";
++import { AppError } from "../utils/errors";
++
++const resource = "https://business-api.tiktok.com/open_mcp/tt-ads-mcp-flat";
++const endpoint = resource + "/oauth/token";
++const scope = "mcp:tt4b";
++const grant = z.object({
++  clientId: z.string().min(1).max(250),
++  accessToken: z.string().min(1).max(24_000),
++  accessExpiresAt: z.number().int().positive(),
++  refreshToken: z.string().min(1).max(24_000),
++  refreshExpiresAt: z.number().int().positive().optional(),
++  retryAt: z.number().int().optional(),
++  reauthorize: z.boolean().optional(),
++});
++export type McpGrant = z.infer<typeof grant>;
++type Change = { state: McpGrant; token?: string; reauthorize?: boolean };
++type GrantStore = {
++  read(): Promise<McpGrant | null>;
++  update(select: (state: McpGrant | null) => Promise<Change>): Promise<Change>;
++};
++const reauthorization = () => new AppError("ต้องเชื่อม TikTok สำหรับรายงานใหม่", "TIKTOK_MCP_REAUTH_REQUIRED", 503);
++const temporary = () => new AppError("ระบบต่ออายุ TikTok ขัดข้องชั่วคราว ลองใหม่อีกครั้ง", "TIKTOK_MCP_REFRESH_UNAVAILABLE", 503);
++
++function encryptionKey() {
++  const value = process.env.TIKTOK_MCP_OAUTH_ENCRYPTION_KEY;
++  if (!value || !/^[A-Za-z0-9_-]{43}$/.test(value)) throw reauthorization();
++  return Buffer.from(value, "base64url");
++}
++function encode(state: McpGrant) {
++  const iv = randomBytes(12);
++  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
++  cipher.setAAD(Buffer.from("whalebuddy:ads-mcp:v1"));
++  const body = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
++  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
++}
++function decode(value: string): McpGrant {
++  const bytes = Buffer.from(value, "base64url");
++  const cipher = createDecipheriv("aes-256-gcm", encryptionKey(), bytes.subarray(0, 12));
++  cipher.setAAD(Buffer.from("whalebuddy:ads-mcp:v1"));
++  cipher.setAuthTag(bytes.subarray(12, 28));
++  return grant.parse(JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8")));
++}
++const key = "ads-mcp";
++const unavailableDatabase = (error: unknown): never => {
++  if (error instanceof AppError) throw error;
++  throw temporary();
++};
++export const productionMcpStore: GrantStore = {
++  async read() {
++    try {
++      const { AppDataSource } = await import("../db/dataSource");
++      const [row] = await AppDataSource.query("SELECT payload FROM tiktok_ads_mcp_credentials WHERE name = $1", [key]);
++      return row ? decode(row.payload) : null;
++    } catch (error) { return unavailableDatabase(error); }
++  },
++  async update(select) {
++    try {
++      const { AppDataSource } = await import("../db/dataSource");
++      return await AppDataSource.transaction(async tx => {
++        await tx.query("SET LOCAL lock_timeout = '8s'");
++        await tx.query("SELECT pg_advisory_xact_lock(hashtext('whalebuddy:tiktok-ads-mcp:v1'))");
++        const [row] = await tx.query("SELECT payload FROM tiktok_ads_mcp_credentials WHERE name = $1", [key]);
++        const current = row ? decode(row.payload) : null;
++        const result = await select(current);
++        if (result.state !== current) {
++          await tx.query(`INSERT INTO tiktok_ads_mcp_credentials(name,payload) VALUES ($1,$2)
++            ON CONFLICT (name) DO UPDATE SET payload=EXCLUDED.payload`, [key, encode(result.state)]);
++        }
++        return result;
++      });
++    } catch (error) { return unavailableDatabase(error); }
++  },
++};
++export async function saveAuthorizedMcpGrant(value: unknown) {
++  const state = grant.parse(value);
++  if (state.accessExpiresAt <= Date.now() || (state.refreshExpiresAt && state.refreshExpiresAt <= Date.now())) {
++    throw reauthorization();
++  }
++  // A conscious operator-initiated reauthorization replaces the previous credential.
++  await productionMcpStore.update(async () => ({ state: { ...state, retryAt: undefined, reauthorize: undefined } }));
++}
++
++const tokenResponse = z.object({
++  access_token: z.string().min(1).max(24_000),
++  expires_in: z.coerce.number().int().min(1).max(31 * 86400),
++  refresh_token: z.string().min(1).max(24_000).optional(),
++  refresh_token_expires_in: z.coerce.number().int().min(1).max(365 * 86400).optional(),
++  refresh_expires_in: z.coerce.number().int().min(1).max(365 * 86400).optional(),
++  scope: z.literal(scope).optional(),
++  token_type: z.string().refine(x => x.toLowerCase() === "bearer").optional(),
++});
++type RefreshFailure = {kind: "transient"; wait: number} | {kind: "reauthorize"};
++async function refresh(state: McpGrant, now: number, send: typeof fetch): Promise<McpGrant | RefreshFailure> {
++  const transient = { kind: "transient" as const, wait: 15_000 };
++  try {
++    const response = await send(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(6_000),
++      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
++      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: state.refreshToken, client_id: state.clientId, resource }),
++    });
++    if (response.status === 429 || response.status >= 500) {
++      const wait = Number(response.headers.get("Retry-After")) * 1_000;
++      await response.body?.cancel().catch(() => {});
++      return { ...transient, wait: Number.isFinite(wait) ? Math.max(15_000, Math.min(wait, 120_000)) : transient.wait };
++    }
++    const body: unknown = await response.json().catch(() => null);
++    if (!response.ok) {
++      const error = z.object({ error: z.string() }).safeParse(body);
++      return error.success && ["server_error", "temporarily_unavailable"].includes(error.data.error)
++        ? transient : { kind: "reauthorize" };
++    }
++    const parsed = tokenResponse.safeParse(body);
++    if (!parsed.success) return { kind: "reauthorize" };
++    const t = parsed.data;
++    const refreshTtl = t.refresh_token_expires_in ?? t.refresh_expires_in;
++    return { clientId: state.clientId, accessToken: t.access_token, accessExpiresAt: now + t.expires_in * 1_000,
++      refreshToken: t.refresh_token ?? state.refreshToken,
++      refreshExpiresAt: refreshTtl ? now + refreshTtl * 1_000 : state.refreshExpiresAt };
++  } catch {
++    return transient;
++  }
++}
++
++/** Compare the rejected credential inside the same database lock before forcing a refresh. */
++export function createMcpAccessProvider(store: GrantStore, send: typeof fetch = fetch, clock = Date.now) {
++  function acceptable(state: McpGrant, rejected?: string) {
++    return state.accessToken !== rejected && state.accessExpiresAt > clock();
++  }
++  return async (rejected?: string) => {
++    const cached = await store.read();
++    if (!cached || cached.reauthorize) throw reauthorization();
++    if (acceptable(cached, rejected) && cached.accessExpiresAt - clock() > 120_000) return cached.accessToken;
++    const result = await store.update(async state => {
++      if (!state || state.reauthorize) throw reauthorization();
++      if (acceptable(state, rejected) && state.accessExpiresAt - clock() > 120_000) {
++        return { state, token: state.accessToken };
++      }
++      if (state.refreshExpiresAt && state.refreshExpiresAt <= clock()) {
++        return { state: { ...state, reauthorize: true }, reauthorize: true };
++      }
++      if ((state.retryAt ?? 0) > clock()) return { state, token: acceptable(state, rejected) ? state.accessToken : undefined };
++      const outcome = await refresh(state, clock(), send);
++      if ("kind" in outcome) {
++        if (outcome.kind === "reauthorize") return { state: { ...state, reauthorize: true }, reauthorize: true };
++        return { state: { ...state, retryAt: clock() + outcome.wait }, token: acceptable(state, rejected) ? state.accessToken : undefined };
++      }
++      return { state: outcome, token: outcome.accessToken };
++    });
++    if (result.reauthorize) throw reauthorization();
++    if (!result.token) throw temporary();
++    return result.token;
++  };
++}
++export const productionMcpAccess = createMcpAccessProvider(productionMcpStore);
