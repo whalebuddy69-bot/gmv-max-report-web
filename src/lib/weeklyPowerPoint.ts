@@ -20,6 +20,10 @@ export function makeWeeklyPowerPoint(pages: ReportPage[], report: string) {
           ...b, ...(element.funnel ? { rotate: 180 } : {}), rectRadius: corner ? 0.07 : undefined,
           fill: { color: element.color }, line: { color: element.color, transparency: 100 }
         });
+      } else if (element.kind === "line") {
+        slide.addShape(pptx.ShapeType.line,{...b,flipV:element.flipV,line:{color:element.color,width:element.stroke,beginArrowType:undefined,endArrowType:undefined}});
+      } else if (element.kind === "dot") {
+        slide.addShape(pptx.ShapeType.ellipse,{...b,fill:{color:element.color},line:{color:"FFFFFF",width:.5}});
       } else if (element.kind === "picture") {
         slide.addImage({ ...b, data: element.data, hyperlink: { url: element.url } });
       } else {

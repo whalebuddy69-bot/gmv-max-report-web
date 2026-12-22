@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
+import {resolveCreatorNames,validCreatorName} from "@/lib/creatorIdentityNames";
 import {CartesianGrid,Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from "recharts";
 import {http,request,toApiError} from "@/api/client";
 import type {PerformanceFilters} from "@/api/performance";
@@ -55,7 +56,8 @@ export function LiveCampaignPerformance({filters,currency,mode,timezone}:{filter
  const num=(v:number|null|undefined,kind:"money"|"count"|"ratio"="count")=>v==null?"—":format.format(v)+(kind==="ratio"?"×":kind==="money"&&currency?" "+currency:"");
  const show=(key:TableKey,v:number|null|undefined)=>num(v,tableMetrics.find(m=>m.key===key)!.kind);
  const label=mode==="creator"?"Continuous Ads · Creator (All shops)":"Shop LIVE GMV Max · ร้านค้าที่เลือก";
- const rows=[...(data?.campaigns??[])].sort((a,b)=>{const av=a.values[sort.key],bv=b.values[sort.key];return av==null?bv==null?0:1:bv==null?-1:sort.desc?bv-av:av-bv;});
+ const listed=mode==="creator"?resolveCreatorNames(filters.advertiserId,data?.campaigns??[]):data?.campaigns??[];
+ const rows=[...listed].sort((a,b)=>{const av=a.values[sort.key],bv=b.values[sort.key];return av==null?bv==null?0:1:bv==null?-1:sort.desc?bv-av:av-bv;});
  const totalPages=Math.max(1,Math.ceil(rows.length/25)),currentPage=Math.min(page,totalPages),pagedRows=rows.slice((currentPage-1)*25,currentPage*25);
  const dated=trend.data?.days??[];
  return <section className="wb-panel wb-panel-padded" aria-label="LIVE GMV Max Performance">
@@ -80,7 +82,7 @@ export function LiveCampaignPerformance({filters,currency,mode,timezone}:{filter
  <details className="wb-metric-picker"><summary>Customize Metrics · แคมเปญ <span>{columns.length} ตัว</span></summary><div className="wb-metric-picker-body"><fieldset><legend>เมตริกผลลัพธ์</legend><div className="wb-metric-picker-options">{tableMetrics.map(m=><label key={m.key}><input type="checkbox" checked={columns.includes(m.key)} disabled={columns.length===1&&columns.includes(m.key)} onChange={()=>toggleColumn(m.key)}/>{m.label}</label>)}</div></fieldset><label><input type="checkbox" checked={configuration} onChange={e=>setConfiguration(e.target.checked)}/> แสดงค่าตั้งแคมเปญ / งบประมาณ</label></div></details>
  <p className="wb-note">ค่าตั้งแคมเปญเป็นข้อมูลจาก API ไม่ใช่ยอดใช้จ่าย · ROI protection เป็นสถานะที่ API ส่งมา ไม่ใช่คำยืนยันสิทธิ์ชดเชย · Cross-placement coupon revenue, Benefits, Total budget และ Boost budgets ไม่พบฟิลด์ที่ยืนยันจาก API จึงไม่สร้างตัวเลขแทน</p>
  {rows.length?<div className="wb-insight-scroll"><table className="wb-insight-table"><thead><tr><th>Campaign name</th><th>Status</th>{configuration&&<><th>Available TikTok accounts</th><th>ROI protection (API)</th><th>Optimization mode</th><th>Schedule time ({zone})</th><th>Target ROI</th><th>Target ROI budget</th><th>Max delivery budget</th></>}{columns.map(key=><th key={key}><button type="button" className="wb-text-button" aria-label={"Sort "+tableMetrics.find(m=>m.key===key)!.label} onClick={()=>{setPage(1);setSort(old=>({key,desc:old.key===key?!old.desc:true}));}}>{tableMetrics.find(m=>m.key===key)!.label} ↕</button></th>)}</tr></thead><tbody>{pagedRows.map(c=><tr key={c.id}><th scope="row" className="wb-insight-name">{c.name}<br/><small>{c.id}</small></th><td>{statuses[c.status]??(c.status||"—")}</td>
- {configuration&&<><td>{c.settings?.accountName??"—"}<br/><small>{c.settings?.identityId??""}</small></td><td>{c.settings?.roiProtection??"—"}</td><td>{c.settings?.bidType==="CUSTOM"?"Target ROI":c.settings?.bidType??"—"}</td><td>{schedule(c.settings?.scheduleStart,zone)}<br/><small>{c.settings?.scheduleType??""}{c.settings?.scheduleType&&c.settings.scheduleType!=="Continuously"&&c.settings.scheduleEnd?" · "+schedule(c.settings.scheduleEnd,zone):""}</small></td><td>{num(c.settings?.targetRoi,"ratio")}</td><td>{num(c.settings?.targetRoiBudget,"money")}</td><td>{num(c.settings?.maxDeliveryBudget,"money")}</td></>}
+ {configuration&&<><td>{validCreatorName(c.settings?.accountName)??"—"}<br/><small>{c.settings?.identityId??""}</small></td><td>{c.settings?.roiProtection??"—"}</td><td>{c.settings?.bidType==="CUSTOM"?"Target ROI":c.settings?.bidType??"—"}</td><td>{schedule(c.settings?.scheduleStart,zone)}<br/><small>{c.settings?.scheduleType??""}{c.settings?.scheduleType&&c.settings.scheduleType!=="Continuously"&&c.settings.scheduleEnd?" · "+schedule(c.settings.scheduleEnd,zone):""}</small></td><td>{num(c.settings?.targetRoi,"ratio")}</td><td>{num(c.settings?.targetRoiBudget,"money")}</td><td>{num(c.settings?.maxDeliveryBudget,"money")}</td></>}
  {columns.map(key=><td key={key}>{show(key,c.values[key])}</td>)}</tr>)}</tbody></table></div>:<p className="wb-note">TikTok ไม่ส่งรายการแคมเปญในช่วงนี้ ยังไม่สรุปว่ายอดเป็นศูนย์</p>}{rows.length>25&&<nav className="wb-creative-pagination" aria-label="หน้าแคมเปญ LIVE"><button type="button" className="wb-text-button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>ก่อนหน้า</button><span>หน้า {currentPage}/{totalPages} · {rows.length} แคมเปญ</span><button type="button" className="wb-text-button" disabled={currentPage>=totalPages} onClick={()=>setPage(currentPage+1)}>ถัดไป</button></nav>}
  </>}
  </section>;

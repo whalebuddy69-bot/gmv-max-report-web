@@ -39,7 +39,9 @@ type Bounds = { x: number; y: number; w: number; h: number };
 export type ReportElement = Bounds & (
   { kind: "box"; color: string; round: boolean; funnel?: boolean } |
   { kind: "text"; text: string; size: number; color: string; bold: boolean; url?: string } |
-  { kind: "picture"; data: string; url: string }
+  { kind: "picture"; data: string; url: string } |
+  { kind: "line"; color: string; stroke: number; flipV: boolean } |
+  { kind: "dot"; color: string }
 );
 export type ReportPage = { id: string; background: string; elements: ReportElement[] };
 const N = "020438", B = "0239E8", BG = "F4F6FB", MUTED = "485775", LIGHT = "C7D6F8", LINE = "DCE5F7", W = "FFFFFF";
