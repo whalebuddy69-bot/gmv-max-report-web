@@ -1,0 +1,849 @@
+diff --git a/src/routes/performance.route.ts b/src/routes/performance.route.ts
+--- a/src/routes/performance.route.ts
++++ b/src/routes/performance.route.ts
+@@ -0,0 +1 @@
++import {fetchPublicPostCover} from "../services/publicVideoMetadata.service";
+@@ -5 +6 @@
+-  adsCreativeCovers, productCreativeCovers, accountPerformance, adsAdvertisedVideos, adsCampaignPerformance, adsFunnelPerformance, adsCreativePerformance, productCampaignPerformance,
++  liveCreatorTrend, livePerformanceTrend, liveCampaignPerformance, adsCreativeCovers, productCreativeCovers, accountPerformance, adsAdvertisedVideos, adsCampaignPerformance, adsFunnelPerformance, adsCreativePerformance, productCampaignPerformance,
+@@ -206 +207,2 @@
+-    }).refine(input => !input.campaignId || input.material === "VIDEO"), req.query);
++      coverMode: z.enum(["none","only"]).optional(),
++    }).refine(input => (!input.campaignId || input.material === "VIDEO") && (input.coverMode !== "only" || input.material === "VIDEO")), req.query);
+@@ -210,2 +212,12 @@
+-      adsCreativePerformance(client, filters.advertiserId, filters, filters.page, filters.material, filters.campaignId)));
+-  } catch (error) { next(error); }
++      adsCreativePerformance(client, filters.advertiserId, filters, filters.page, filters.material, filters.campaignId, filters.coverMode)));
++  } catch (error) { next(error); }
++});
++
++// Cards load independently: only an exact public post ID, no video stream and no cookies.
++performanceRouter.get("/ads/public-post-cover", async (req,res,next)=>{
++  try {
++    const {advertiserId,postId}=validate(z.object({advertiserId:id,postId:z.string().regex(/^\d{16,22}$/)}),req.query);
++    performanceClient(advertiserId);
++    const cover=await fetchPublicPostCover(postId,AbortSignal.timeout(20_000));
++    res.json({cover:cover??null});
++  }catch(error){next(error);}
+@@ -252,0 +265,25 @@
++
++performanceRouter.get("/live/campaigns", async (req,res,next)=>{
++  try {
++    const q=validate(scope.merge(range).extend({mode:z.enum(["shop","creator"])}),req.query);
++    checkRange(q);
++    const client=performanceClient(q.advertiserId,90000);
++    res.json(await sharedPerformanceRequest("live-campaigns:"+JSON.stringify(q),()=>liveCampaignPerformance(client,q,q,q.mode)));
++  }catch(e){next(e);}
++});
++
++performanceRouter.get("/live/trend",async(req,res,next)=>{
++ try{
++  const q=validate(scope.merge(range).extend({mode:z.enum(["shop","creator"])}),req.query);checkRange(q);
++  const client=performanceClient(q.advertiserId,90000);
++  res.json(await sharedPerformanceRequest("live-trend:"+JSON.stringify(q),()=>livePerformanceTrend(client,q,q,q.mode)));
++ }catch(error){next(error);}
++});
++performanceRouter.get("/live/creator-trend",async(req,res,next)=>{
++ try{
++  const q=validate(scope.merge(range),req.query);
++  checkRange(q);
++  const client=performanceClient(q.advertiserId,90000);
++  res.json(await sharedPerformanceRequest("creator-trend:"+JSON.stringify([q.advertiserId,q.from,q.to]),()=>liveCreatorTrend(client,q.advertiserId,q)));
++ }catch(e){next(e);}
++});
+diff --git a/src/routes/shopInsights.route.ts b/src/routes/shopInsights.route.ts
+--- a/src/routes/shopInsights.route.ts
++++ b/src/routes/shopInsights.route.ts
+@@ -0,0 +1 @@
++import { z } from "zod";
+@@ -4,2 +5,2 @@
+-import { performanceAccounts, performanceClient, sharedPerformanceRequest } from "../services/performance.service";
+-import { AppError } from "../utils/errors";
++import { businessAccountSpend, performanceAccounts, performanceClient, sharedPerformanceRequest } from "../services/performance.service";
++import { AppError, ValidationError } from "../utils/errors";
+@@ -39,0 +41,22 @@
++
++const businessOverviewCache=new Map<string,{until:number;data:unknown}>();
++shopInsightsRouter.get("/business-overview",async(req,res,next)=>{
++ try{
++  const parsed=z.object({from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).safeParse(req.query);
++  if(!parsed.success)throw new ValidationError("ช่วงวันที่ไม่ถูกต้อง");
++  const range=parsed.data, span=(Date.parse(range.to)-Date.parse(range.from))/86400000+1;
++  const valid=(s:string)=>Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
++  if(!valid(range.from)||!valid(range.to)||span<1||span>93)throw new ValidationError("เลือกช่วงวันที่จริงไม่เกิน 93 วัน");
++  const client=performanceClient(undefined,180000);
++  const key=JSON.stringify(range), old=businessOverviewCache.get(key);
++  if(old&&old.until>Date.now()){res.json(old.data);return;}
++  const data=await sharedPerformanceRequest("shop-business-overview:"+key,async()=>{
++   const [bcAccounts,allowedAccounts]=await Promise.all([assets(client,"ADVERTISER"),performanceAccounts(client)]);
++   const allowed=new Set(allowedAccounts.map(a=>a.id));
++   const report=await businessAccountSpend(client,bcAccounts.filter(a=>allowed.has(a.id)).map(a=>a.id),range);
++   return {...report,businessAccountCount:bcAccounts.length,range};
++  });
++  if(businessOverviewCache.size>=15)businessOverviewCache.delete(businessOverviewCache.keys().next().value!);
++  businessOverviewCache.set(key,{until:Date.now()+300000,data});res.json(data);
++ }catch(e){next(e)}
++});
+diff --git a/src/services/performance.service.ts b/src/services/performance.service.ts
+--- a/src/services/performance.service.ts
++++ b/src/services/performance.service.ts
+@@ -1,3 +1,4 @@
++import { fetchPublicPostCover } from "./publicVideoMetadata.service";
+ import { AppError, ValidationError } from "../utils/errors";
+ import { productionMcpAccess } from "./tiktokMcpOAuth.service";
+ import { asObject, TikTokMcp } from "./tiktokMcp.service";
+@@ -605,7 +606,7 @@
+ 
+ export async function adsCreativePerformance(
+   client: TikTokMcp, advertiserId: string, range: DateRange, page: number,
+-  material: "VIDEO" | "IMAGE" | "INSTANT_PAGE", campaignId?: string,
++  material: "VIDEO" | "IMAGE" | "INSTANT_PAGE", campaignId?: string, coverMode?: "none" | "only",
+ ) {
+   const isVideo = material === "VIDEO";
+   const fields = isVideo ? upperMetrics : {
+@@ -634,7 +635,7 @@
+   }
+   // Never blend ad/campaign totals into an asset. TikTok's integrated report
+   // can group directly by video_material_id; basic reports cover other assets.
+-  const commerce = creatives.size ? (isVideo
++  const commerce = creatives.size && coverMode !== "only" ? (isVideo
+     ? allPages(client,"report_integrated_get",{
+         advertiser_id:advertiserId,...rangeParams(range),report_type:"BASIC",service_type:"AUCTION",
+         data_level:"AUCTION_AD",dimensions:["video_material_id"],metrics:Object.values(shopCommerceFields),
+@@ -652,10 +653,45 @@
+     }
+     for (const [id,values] of confirmed) if(values) Object.assign(creatives.get(id)!.values,values);
+   }).catch(error=>{if(!(error instanceof AppError))throw error;}) : Promise.resolve();
+-  if(campaignId&&isVideo&&creatives.size){
+-    const signal=AbortSignal.timeout(14_000);
+-    const mapped=await sparkIdentitiesForAds(client,advertiserId,range,[...creatives.keys()],campaignId).catch(()=>new Map<string,Input[]>());
+-    const queue=[...creatives.values()];
++  if((coverMode==="only"||(coverMode===undefined&&campaignId))&&isVideo&&creatives.size){
++    const signal=AbortSignal.timeout(25_000);
++    const details=new Map(baseRows.map(row=>{const d=asObject(row.info);return [label(d.material_id)||label(d.video_id),d] as const;}));
++    const assetFor=(id:string)=>{const d=details.get(id)??{};return label(d.video_id)||label(asObject(d.video_info).video_id)||(/^v[a-z0-9]+$/i.test(id)?id:"");};
++    const assets=[...new Set([...creatives.keys()].map(assetFor).filter(Boolean))];
++    const assetData=assets.length?await client.call("file_video_ad_info",{advertiser_id:advertiserId,video_ids:assets})
++      .then(data=>new Map(records(data,"list").filter(item=>item.displayable!==false&&typeof item.video_id==="string"&&assets.includes(item.video_id)).map(item=>[item.video_id as string,item])))
++      .catch(()=>new Map<string,Input>()):new Map<string,Input>();
++    // Resolve known public post IDs first: this avoids expensive embedded players
++    // and unnecessary identity searches. Use the original Ads asset if supplied.
++    const knownQueue=[...creatives.values()].filter(item=>item.videoId);
++    await Promise.all(Array.from({length:4},async()=>{
++      for(let item=knownQueue.shift();item&&!signal.aborted;item=knownQueue.shift()){
++        let cover=await downloadTikTokCover(reportCoverUrl(details.get(item.id)??{}),signal);
++        if(!cover)cover=await downloadTikTokCover(reportCoverUrl(assetData.get(assetFor(item.id))??{}),signal);
++        if(!cover&&item.videoId)cover=await fetchPublicPostCover(item.videoId,signal);
++        if(cover){item.cover=cover;item.link=postLink(item.videoId!);}
++      }
++    }));
++    const needsMapping=[...creatives.values()].filter(item=>!item.videoId||!item.cover).map(item=>item.id);
++    const mapped=needsMapping.length&&!signal.aborted?await sparkIdentitiesForAds(client,advertiserId,range,needsMapping,campaignId).catch(()=>new Map<string,Input[]>()):new Map<string,Input[]>();
++    // Group verified Ads-only posts by owner; one official call per <=20 IDs.
++    const pairs=[...creatives.values()].filter(item=>!item.cover).flatMap(item=>{
++      const ads=mapped.get(item.id)??[];
++      const ids=[...new Set(ads.map(ad=>identifier(ad.tiktok_item_id)).filter(Boolean))];
++      const post=item.videoId??(ids.length===1?ids[0]:undefined);
++      if(!post||ids.length!==1||ids[0]!==post)return [];
++      const ad=ads.find(ad=>identifier(ad.tiktok_item_id)===post&&adIdentity({identity:ad}));
++      return ad?[{post,ad}]:[];
++    });
++    const privateCovers=await batchAdIdentityCovers(client,advertiserId,pairs,signal);
++    for(const item of creatives.values()){
++      const ids=[...new Set((mapped.get(item.id)??[]).map(ad=>identifier(ad.tiktok_item_id)).filter(Boolean))];
++      const post=item.videoId??(ids.length===1?ids[0]:undefined);
++      if(!item.cover&&post&&ids.length===1&&ids[0]===post&&privateCovers.has(post)){
++        item.cover=privateCovers.get(post);item.link=postLink(post);
++      }
++    }
++    const queue=[...creatives.values()].filter(item=>!item.cover);
+     await Promise.all(Array.from({length:4},async()=>{
+       for(let item=queue.shift();item&&!signal.aborted;item=queue.shift()){
+         const ads=mapped.get(item.id)??[];
+@@ -663,12 +699,23 @@
+         const post=item.videoId??(posts.length===1?posts[0]:undefined);
+         if(!post||posts.length>1||(posts.length===1&&posts[0]!==post))continue;
+         item.link=postLink(post);
+-        const detail=baseRows.map(row=>asObject(row.info)).find(row=>(label(row.material_id)||label(row.video_id))===item!.id);
+-        let source=detail&&reportCoverUrl(detail);
+-        if(!source&&ads.length){
+-          source=await sparkCover(client,advertiserId,ads.find(ad=>ad.tiktok_item_id===post)??{},post).catch(()=>undefined);
++        const detail=details.get(item.id)??{};
++        const asset=assetData.get(assetFor(item.id))??{};
++        let cover=await downloadTikTokCover(reportCoverUrl(detail),signal);
++        if(!cover&&!signal.aborted)cover=await downloadTikTokCover(reportCoverUrl(asset),signal);
++        if(!cover&&!signal.aborted&&ads.length){
++          const match=ads.find(ad=>ad.tiktok_item_id===post);
++          if(match){
++            const source=await sparkCover(client,advertiserId,match,post).catch(()=>undefined);
++            cover=await downloadTikTokCover(source,signal);
++            if(!cover&&!signal.aborted){
++              const source=await adsPostCover(client,advertiserId,post,{identity:match}).catch(()=>undefined);
++              cover=await downloadTikTokCover(source,signal);
++            }
++          }
+         }
+-        item.cover=await downloadTikTokCover(source,signal)??null;
++        if(!cover&&!signal.aborted&&!item.videoId)cover=await fetchPublicPostCover(post,signal);
++        item.cover=cover??null;
+       }
+     }));
+   }
+@@ -718,52 +765,66 @@
+ }
+ 
+ async function accountPeriod(client: TikTokMcp, advertiserId: string, stores: StoreOption[], range: DateRange) {
+-  const ads = allPages(client, "report_integrated_get", {
+-    advertiser_id: advertiserId, ...rangeParams(range), report_type: "BASIC", service_type: "AUCTION",
+-    data_level: "AUCTION_ADVERTISER", dimensions: ["advertiser_id"], metrics: ["spend"],
+-  }).then(rows => totalsFrom(rows, { spend: "spend" }), error => {
+-    if (!(error instanceof AppError)) throw error;
+-    return null;
+-  });
+-
+-  const fields = { spend: "cost", orders: "orders", gmv: "gross_revenue" };
+-  const product: AccountSource[] = [];
+-  const live: AccountSource[] = [];
+-  const jobs = stores.flatMap(store => [{ store, type: "PRODUCT" }, { store, type: "LIVE" }]);
+-  const retryable: typeof jobs = [];
+-  async function readShop(job: (typeof jobs)[number], retry: boolean) {
+-    try {
+-      const rows = await allPages(client, "gmv_max_report_get", {
+-        ...gmvParams({ advertiserId, storeId: job.store.id }, range), dimensions: ["advertiser_id"],
+-        metrics: Object.values(fields), filtering: { gmv_max_promotion_types: [job.type], campaign_statuses: ["STATUS_ALL"] },
+-      });
+-      (job.type === "PRODUCT" ? product : live).push(totalsFrom(rows, fields));
+-    } catch (error) {
+-      if (!(error instanceof AppError)) throw error;
+-      if (retry && ["TIKTOK_MCP_THROTTLED", "TIKTOK_MCP_TEMPORARY", "TIKTOK_MCP_ERROR"].includes(error.code)) retryable.push(job);
+-    }
+-  }
+-  await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, async () => {
+-    for (let job = jobs.shift(); job; job = jobs.shift()) await readShop(job, true);
+-  }));
+-  // Revisit transient failures after the other shops finish, without counting any row twice.
+-  for (const job of retryable) await readShop(job, false);
+-
+-  const adsTotals = await ads;
+-  const productTotals = stores.length ? consolidate(product) : totalsFrom([], fields);
+-  const liveTotals = stores.length ? consolidate(live) : totalsFrom([], fields);
+-  const spend = consolidate([...(adsTotals ? [adsTotals] : []), productTotals, liveTotals]).spend;
+-  const sales = consolidate([productTotals, liveTotals]);
+-  const coverage = { ads: adsTotals !== null, product: product.length, live: live.length, stores: stores.length };
+-  const complete = coverage.ads && coverage.product === coverage.stores && coverage.live === coverage.stores;
+-  return {
+-    totals: {
+-      spend, gmv: sales.gmv, orders: sales.orders,
+-      roi: complete && spend !== null && spend > 0 && sales.gmv !== null ? sales.gmv / spend : null,
+-    },
+-    sources: { ads: adsTotals ?? totalsFrom([], {}), product: productTotals, live: liveTotals },
+-    coverage,
++  // Daily-grain inputs from the same authorization scope supply both the
++  // existing headline totals and a true whole-account trend. Never repeat the
++  // account-level Ads totals for each individual shop.
++  const dailyAds:ReportRow[]=[];
++  const ads=(async()=>{
++    try{
++      for(const window of dateWindows(range,30))dailyAds.push(...await allPages(client,"report_integrated_get",{
++        advertiser_id:advertiserId,...rangeParams(window),report_type:"BASIC",service_type:"AUCTION",
++        data_level:"AUCTION_ADVERTISER",dimensions:["advertiser_id","stat_time_day"],metrics:Object.values(providerMetrics.ads),
++      }));
++      return totalsFrom(dailyAds,{spend:"spend"});
++    }catch(error){if(!(error instanceof AppError))throw error;dailyAds.length=0;return null;}
++  })();
++  const fields={spend:"cost",orders:"orders",gmv:"gross_revenue"};
++  const product:AccountSource[]=[];const live:AccountSource[]=[];
++  const productDaily:ReportRow[]=[];const liveDaily:ReportRow[]=[];
++  const jobs=stores.flatMap(store=>[{store,type:"PRODUCT"},{store,type:"LIVE"}]);
++  const retryable:typeof jobs=[];
++  async function readShop(job:(typeof jobs)[number],retry:boolean){
++    try{
++      const rows:ReportRow[]=[];
++      for(const window of dateWindows(range,30))rows.push(...await allPages(client,"gmv_max_report_get",{
++        ...gmvParams({advertiserId,storeId:job.store.id},window),dimensions:["advertiser_id","stat_time_day"],
++        metrics:Object.values(fields),filtering:{gmv_max_promotion_types:[job.type],campaign_statuses:["STATUS_ALL"]},
++      }));
++      (job.type==="PRODUCT"?product:live).push(totalsFrom(rows,fields));
++      (job.type==="PRODUCT"?productDaily:liveDaily).push(...rows);
++    }catch(error){
++      if(!(error instanceof AppError))throw error;
++      if(retry&&["TIKTOK_MCP_THROTTLED","TIKTOK_MCP_TEMPORARY","TIKTOK_MCP_ERROR"].includes(error.code))retryable.push(job);
++    }
++  }
++  await Promise.all(Array.from({length:Math.min(3,jobs.length)},async()=>{for(let job=jobs.shift();job;job=jobs.shift())await readShop(job,true);}));
++  for(const job of retryable)await readShop(job,false);
++  const adsTotals=await ads;
++  const productTotals=stores.length?consolidate(product):totalsFrom([],fields), liveTotals=stores.length?consolidate(live):totalsFrom([],fields);
++  const spend=consolidate([...(adsTotals?[adsTotals]:[]),productTotals,liveTotals]).spend;
++  const sales=consolidate([productTotals,liveTotals]);
++  const coverage={ads:adsTotals!==null,product:product.length,live:live.length,stores:stores.length};
++  const complete=coverage.ads&&coverage.product===coverage.stores&&coverage.live===coverage.stores;
++  const group=(rows:ReportRow[])=>{
++    const result=new Map<string,ReportRow[]>();
++    for(const row of rows){const date=label(row.dimensions.stat_time_day).slice(0,10);if(!/^\d{4}-\d{2}-\d{2}$/.test(date))continue;const list=result.get(date)??[];list.push(row);result.set(date,list);}
++    return result;
+   };
++  const dailyAdMap=group(dailyAds),dailyProductMap=group(productDaily),dailyLiveMap=group(liveDaily);
++  const adsValues=(rows:ReportRow[])=>{
++    const entry:Values={};
++    for(const [key,metric] of Object.entries(providerMetrics.ads))entry[key]=rows.reduce<number|null>((v,row)=>mergeValue(v,number(row.metrics[metric])),null);
++    return ratios(entry,"ads");
++  };
++  const dates=[...new Set([...dailyAdMap.keys(),...dailyProductMap.keys(),...dailyLiveMap.keys()])].sort();
++  const days=dates.map(date=>{
++    const a=dailyAdMap.get(date)??[],p=dailyProductMap.get(date)??[],l=dailyLiveMap.get(date)??[];
++    const av=adsValues(a),pv=p.length?totalsFrom(p,fields):{spend:null,gmv:null,orders:null},lv=l.length?totalsFrom(l,fields):{spend:null,gmv:null,orders:null};
++    const dailySpend=consolidate([{spend:av.spend??null,gmv:null,orders:null},pv,lv]).spend;
++    const g=consolidate([pv,lv]);
++    return {date,values:{spend:complete?dailySpend:null,gmv:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.gmv:null,orders:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.orders:null,roi:complete&&dailySpend!==null&&dailySpend>0&&g.gmv!==null?g.gmv/dailySpend:null,adsSpend:av.spend??null,impressions:av.impressions??null,clicks:av.clicks??null,conversions:av.conversions??null,ctr:av.ctr??null,cpc:av.cpc??null}};
++  });
++  return {totals:{spend,gmv:sales.gmv,orders:sales.orders,roi:complete&&spend!==null&&spend>0&&sales.gmv!==null?sales.gmv/spend:null},sources:{ads:adsTotals??totalsFrom([],{}),product:productTotals,live:liveTotals},coverage,days,adsMetrics:adsValues(dailyAds)};
+ }
+ 
+ export async function accountPerformance(client: TikTokMcp, advertiserId: string, current: DateRange, comparison: DateRange) {
+@@ -928,18 +989,63 @@
+   }
+ }
+ 
++// The live MCP schema names this read tool identity_video_info_get.
++// Covers are nested under video_detail or video_details; require exact item ID.
++export function exactIdentityPoster(data:Input,post:string) {
++  const entries=[asObject(data.video_detail),...(Array.isArray(data.video_details)?data.video_details.map(asObject):[])];
++  const exact=entries.filter(entry=>identifier(entry.item_id)===post);
++  if(exact.length!==1)return;
++  const video=asObject(exact[0]!.video_info);
++  return typeof video.poster_url==="string"?video.poster_url:reportCoverUrl(exact[0]!);
++}
++function adIdentity(detail:Input) {
++  const identity=asObject(detail.identity);
++  const type=label(identity.identity_type), raw=label(identity.identity_id),id=/^[A-Za-z0-9_-]{1,128}$/.test(raw)?raw:"", bc=identifier(identity.identity_authorized_bc_id);
++  if(!id||!["AUTH_CODE","TT_USER","BC_AUTH_TT"].includes(type)||(type==="BC_AUTH_TT"&&!bc))return;
++  return {identity_type:type,identity_id:id,...(bc?{identity_authorized_bc_id:bc}:{})};
++}
+ async function adsPostCover(client: TikTokMcp, advertiserId: string, post: string, detail: Input) {
+-  const identity = asObject(detail.identity);
+-  const type = label(identity.identity_type);
+-  const id = identifier(identity.identity_id);
+-  const bc = identifier(identity.identity_authorized_bc_id);
+-  if (!id || !["AUTH_CODE", "TT_USER", "BC_AUTH_TT"].includes(type) || (type === "BC_AUTH_TT" && !bc)) return;
+-  const data = await client.call("identity_video_info", {
+-    advertiser_id: advertiserId, identity_type: type, identity_id: id, item_id: post,
+-    ...(bc ? { identity_authorized_bc_id: bc } : {}),
+-  });
+-  if (data.item_id != null && identifier(data.item_id) !== post) return;
+-  return reportCoverUrl(data);
++  const identity=adIdentity(detail);
++  if(!identity)return;
++  const data=await client.call("identity_video_info_get",{advertiser_id:advertiserId,...identity,item_id:post});
++  return exactIdentityPoster(data,post);
++}
++const verifiedAdCoverCache=new Map<string,{cover:TikTokCover;expires:number}>();
++function adCoverKey(advertiserId:string,post:string,identity:ReturnType<typeof adIdentity>){
++  return advertiserId+":"+post+":"+JSON.stringify(identity);
++}
++async function batchAdIdentityCovers(client:TikTokMcp, advertiserId:string, pairs:{post:string;ad:Input}[],signal:AbortSignal){
++  const result=new Map<string,TikTokCover>();
++  const groups=new Map<string,{identity:NonNullable<ReturnType<typeof adIdentity>>;posts:Set<string>}>();
++  for(const {post,ad} of pairs){
++    if(identifier(ad.tiktok_item_id)!==post)continue;
++    const identity=adIdentity({identity:ad});if(!identity)continue;
++    const key=adCoverKey(advertiserId,post,identity),cached=verifiedAdCoverCache.get(key);
++    if(cached&&cached.expires>Date.now()){result.set(post,cached.cover);continue;}
++    const gkey=JSON.stringify(identity),group=groups.get(gkey)??{identity,posts:new Set<string>()};
++    group.posts.add(post);groups.set(gkey,group);
++  }
++  for(const {identity,posts} of groups.values()){
++    const ids=[...posts];
++    for(let offset=0;offset<ids.length&&!signal.aborted;offset+=20){
++      const slice=ids.slice(offset,offset+20);
++      try{
++        const data=await client.call("identity_video_info_get",{advertiser_id:advertiserId,...identity,item_ids:slice});
++        const pending=[...slice];
++        await Promise.all(Array.from({length:4},async()=>{
++          for(let post=pending.shift();post&&!signal.aborted;post=pending.shift()){
++            const cover=await downloadTikTokCover(exactIdentityPoster(data,post),signal);
++            if(cover){
++              result.set(post,cover);
++              if(verifiedAdCoverCache.size>=100)verifiedAdCoverCache.delete(verifiedAdCoverCache.keys().next().value!);
++              verifiedAdCoverCache.set(adCoverKey(advertiserId,post,identity),{cover,expires:Date.now()+60*60_000});
++            }
++          }
++        }));
++      }catch{/* A missing cover cannot interfere with report metrics. */}
++    }
++  }
++  return result;
+ }
+ 
+ async function sparkIdentitiesForAds(client: TikTokMcp, advertiserId: string, range: DateRange, materials: string[], campaignId?:string) {
+@@ -989,8 +1095,8 @@
+ }
+ 
+ async function sparkCover(client: TikTokMcp, advertiserId: string, ad: Input, post: string) {
+-  const id = identifier(ad.identity_id);
+-  if (!id || ad.identity_type !== "AUTH_CODE") return;
++  const id = label(ad.identity_id);
++  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || ad.identity_type !== "AUTH_CODE") return;
+   const data = await client.call("identity_video_get", {
+     advertiser_id: advertiserId, identity_type: "AUTH_CODE", identity_id: id,
+     keyword: post, item_type: "VIDEO", count: 10,
+@@ -1031,6 +1137,25 @@
+       .then(asset => asset && reportCoverUrl(asset)).catch(() => undefined);
+     return presentCover(rank, post, assetCover, signal);
+   }));
++  // Reuse the same verified public/Ads-only image pipeline for exported slides.
++  // Resolve exact report material IDs, never substitute another clip.
++  const missing=clips.flatMap((clip,i)=>!clip.cover&&clip.link?[{clip,row:top[i]!}]:[]);
++  for(const {clip} of missing){
++    const post=clip.link!.split("/").pop()!;
++    if(!signal.aborted)clip.cover=await fetchPublicPostCover(post,signal)??null;
++  }
++  const stillMissing=missing.filter(({clip})=>!clip.cover);
++  if(stillMissing.length&&!signal.aborted){
++    const extra=await sparkIdentitiesForAds(client,advertiserId,range,stillMissing.map(x=>x.row.id)).catch(()=>new Map<string,Input[]>());
++    const pairs=stillMissing.flatMap(({clip,row})=>{
++      const post=clip.link!.split("/").pop()!,ads=extra.get(row.id)??[];
++      const ids=[...new Set(ads.map(ad=>identifier(ad.tiktok_item_id)).filter(Boolean))];
++      const ad=ids.length===1&&ids[0]===post?ads.find(ad=>identifier(ad.tiktok_item_id)===post&&adIdentity({identity:ad})):undefined;
++      return ad?[{post,ad}]:[];
++    });
++    const verified=await batchAdIdentityCovers(client,advertiserId,pairs,signal);
++    for(const {clip} of stillMissing){const post=clip.link!.split("/").pop()!;clip.cover=verified.get(post)??null;}
++  }
+   const linkedPosts = clips.map(clip => clip.link).filter(Boolean);
+   return new Set(linkedPosts).size === linkedPosts.length ? { status: "confirmed", clips } : noRanking;
+ }
+@@ -1055,3 +1180,119 @@
+   }));
+   return { status: "confirmed", clips };
+ }
++
++type LiveMode="shop"|"creator";
++function liveFields(mode:LiveMode){
++  return {spend:"cost",gmv:mode==="creator"?"all_shops_gross_revenue":"gross_revenue",orders:mode==="creator"?"all_shops_orders":"orders",
++    netCost:"net_cost",views:"live_views",views10s:"10_second_live_views",follows:"live_follows"};
++}
++function liveRatios(values:Values):Values{
++  const divide=(a:number|null|undefined,b:number|null|undefined)=>a!=null&&b!=null&&b>0?a/b:null;
++  return {...values,roi:divide(values.gmv,values.spend),cpo:divide(values.spend,values.orders),costPerView:divide(values.spend,values.views),costPer10s:divide(values.spend,values.views10s)};
++}
++const liveConfigFields=["target_roi_budget","max_delivery_budget","roas_bid","bid_type","schedule_type","schedule_start_time","schedule_end_time","tt_account_name","identity_id"];
++function liveSettings(metrics:Input){return {
++  targetRoiBudget:number(metrics.target_roi_budget),maxDeliveryBudget:number(metrics.max_delivery_budget),targetRoi:number(metrics.roas_bid),
++  bidType:label(metrics.bid_type)||null,scheduleType:label(metrics.schedule_type)||null,scheduleStart:label(metrics.schedule_start_time)||null,
++  scheduleEnd:label(metrics.schedule_end_time)||null,accountName:label(metrics.tt_account_name)||null,identityId:label(metrics.identity_id)||null,
++  roiProtection:null as string|null,
++};}
++async function liveRowsWithFallback(client:TikTokMcp,args:Input,mode:LiveMode,campaign:boolean){
++  const fields=liveFields(mode);
++  const requested=[...Object.values(fields),...(campaign?["campaign_name","operation_status",...liveConfigFields,mode==="creator"?"all_shops_roi":"roi",mode==="creator"?"all_shops_cost_per_order":"cost_per_order","cost_per_live_view","cost_per_10_second_live_view"]:[])];
++  try{return {rows:await allPages(client,"gmv_max_report_get",{...args,metrics:requested}),extended:true};}
++  catch(error){
++    if(!(error instanceof AppError))throw error;
++    // Unsupported combinations cannot blank the original campaign/sales view.
++    const metrics=[fields.spend,fields.gmv,fields.orders,...(campaign?["campaign_name","operation_status"]:["live_views"])];
++    return {rows:await allPages(client,"gmv_max_report_get",{...args,metrics}),extended:false};
++  }
++}
++export async function liveCampaignPerformance(client: TikTokMcp, scope: Scope, range: DateRange, mode: LiveMode) {
++  const storeId=mode==="creator"?"0":scope.storeId;
++  if(!storeId||(mode==="shop"&&storeId==="0"))throw new ValidationError("เลือกร้านสำหรับ LIVE GMV Max ปกติ");
++  const scoped={...scope,storeId};if(mode==="shop")await checkStore(client,scoped);
++  const fields=liveFields(mode);
++  const {rows,extended}=await liveRowsWithFallback(client,{...gmvParams(scoped,range),dimensions:["campaign_id"],filtering:{gmv_max_promotion_types:["LIVE"],campaign_statuses:["STATUS_ALL"]}},mode,true);
++  const unique=new Map<string,{id:string;name:string;status:string;values:Values;settings:ReturnType<typeof liveSettings>}>();
++  for(const row of rows){
++    const id=identifier(row.dimensions.campaign_id);if(!id)throw upstreamShape();
++    const values=liveRatios(readValues(row.metrics,fields));
++    // Preserve source ratios where provided, but a zero denominator remains undefined.
++    const exact=(key:string,field:string)=>{if(values[key]!==null){const result=number(row.metrics[field]);if(result!==null)values[key]=result;}};
++    exact("roi",mode==="creator"?"all_shops_roi":"roi");exact("cpo",mode==="creator"?"all_shops_cost_per_order":"cost_per_order");
++    exact("costPerView","cost_per_live_view");exact("costPer10s","cost_per_10_second_live_view");
++    const item={id,name:label(row.metrics.campaign_name)||id,status:label(row.metrics.operation_status),values,settings:liveSettings(row.metrics)};
++    const prior=unique.get(id);if(prior&&JSON.stringify(prior)!==JSON.stringify(item))throw upstreamShape();unique.set(id,item);
++  }
++  const campaigns=[...unique.values()].sort((a,b)=>(b.values.spend??-Infinity)-(a.values.spend??-Infinity)||a.id.localeCompare(b.id));
++  // Optional configuration metadata, never infer eligibility from campaign status.
++  // Only exact IDs already returned by the authorized report; bounded to 100 per call.
++  const ids=campaigns.map(c=>c.id);
++  for(let start=0;start<ids.length&&start<300;start+=100){
++    const batch=ids.slice(start,start+100);
++    try{
++      const result=await client.call("gmv_max_campaign_get",{advertiser_id:scope.advertiserId,filtering:{campaign_ids:batch,gmv_max_promotion_types:["LIVE_GMV_MAX"]},fields:["campaign_id","roi_protection_compensation_status"],page:1,page_size:100});
++      for(const detail of records(result,"list")){const id=identifier(detail.campaign_id);if(batch.includes(id)&&unique.has(id))unique.get(id)!.settings.roiProtection=label(detail.roi_protection_compensation_status)||null;}
++    }catch{/* Metadata is optional; never fail the performance table. */break;}
++  }
++  const sum=(key:string)=>campaigns.length>0&&campaigns.every(c=>c.values[key]!=null)?campaigns.reduce((n,c)=>n+(c.values[key]??0),0):null;
++  const totals=liveRatios(Object.fromEntries(Object.keys(fields).map(key=>[key,sum(key)])));
++  return {mode,campaigns,totals,extended,fetchedAt:new Date().toISOString()};
++}
++export async function livePerformanceTrend(client:TikTokMcp,scope:Scope,range:DateRange,mode:LiveMode){
++  const storeId=mode==="creator"?"0":scope.storeId;
++  if(!storeId||(mode==="shop"&&storeId==="0"))throw new ValidationError("เลือกร้านสำหรับ LIVE GMV Max ปกติ");
++  const scoped={...scope,storeId};if(mode==="shop")await checkStore(client,scoped);
++  const rows:ReportRow[]=[];let extended=true;
++  for(const window of dateWindows(range,30)){
++    const result=await liveRowsWithFallback(client,{...gmvParams(scoped,window),dimensions:["campaign_id","stat_time_day"],filtering:{gmv_max_promotion_types:["LIVE"]}},mode,false);
++    rows.push(...result.rows);extended=extended&&result.extended;
++  }
++  const fields=liveFields(mode),grouped=new Map<string,Map<string,Values>>();
++  for(const row of rows){
++    const campaign=identifier(row.dimensions.campaign_id),date=label(row.dimensions.stat_time_day).slice(0,10);
++    if(!campaign||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<range.from||date>range.to)throw upstreamShape();
++    const values=readValues(row.metrics,fields),daily=grouped.get(date)??new Map<string,Values>(),prior=daily.get(campaign);
++    if(prior&&JSON.stringify(prior)!==JSON.stringify(values))throw upstreamShape();daily.set(campaign,values);grouped.set(date,daily);
++  }
++  const days=[];
++  for(let t=Date.parse(range.from);t<=Date.parse(range.to);t+=dayMs){
++    const date=new Date(t).toISOString().slice(0,10),entries=[...(grouped.get(date)?.values()??[])];
++    const sum=(key:string)=>entries.length>0&&entries.every(v=>v[key]!=null)?entries.reduce((n,v)=>n+(v[key]??0),0):null;
++    days.push({date,...liveRatios(Object.fromEntries(Object.keys(fields).map(key=>[key,sum(key)]))),hasRows:entries.length>0});
++  }
++  return {mode,days,extended,fetchedAt:new Date().toISOString()};
++}
++export async function liveCreatorTrend(client:TikTokMcp,advertiserId:string,range:DateRange){
++  return livePerformanceTrend(client,{advertiserId,storeId:"0"},range,"creator");
++}
++
++export async function businessAccountSpend(client:TikTokMcp, advertiserIds:string[],range:DateRange) {
++ const ids=[...new Set(advertiserIds)];
++ const info=new Map<string,{status:string;currency:string|null}>();
++ for(let n=0;n<ids.length;n+=20){
++  const batch=ids.slice(n,n+20);
++  try{
++   const result=await client.call("advertiser_info_get",{advertiser_ids:batch,fields:["advertiser_id","status","currency"]});
++   for(const r of records(result,"list")){
++    const id=identifier(r.advertiser_id),currency=label(r.currency);
++    if(batch.includes(id))info.set(id,{status:label(r.status),currency:/^[A-Z]{3}$/.test(currency)?currency:null});
++   }
++  }catch{}
++ }
++ const known=new Set(["STATUS_ENABLE","STATUS_DISABLE","STATUS_PENDING_CONFIRM","STATUS_PENDING_VERIFIED","STATUS_CONFIRM_FAIL","STATUS_CONFIRM_FAIL_END","STATUS_PENDING_CONFIRM_MODIFY"]);
++ let active=0,statusChecked=0,spendChecked=0,next=0;const sums:Record<string,number>={};const gaps={noRows:0,missingCurrency:0,invalidReport:0,requestError:0};
++ for(const id of ids){const status=info.get(id)?.status;if(status&&known.has(status)){statusChecked++;if(status==="STATUS_ENABLE")active++;}}
++ async function worker(){for(;;){const id=ids[next++];if(!id)return;const currency=info.get(id)?.currency;if(!currency){gaps.missingCurrency++;continue;}
++  try{
++   const result=await allPages(client,"report_integrated_get",{advertiser_id:id,...rangeParams(range),report_type:"BASIC",service_type:"AUCTION",data_level:"AUCTION_ADVERTISER",dimensions:["advertiser_id"],metrics:["spend"]});
++   if(result.length===0){gaps.noRows++;continue;}
++   if(result.length!==1||identifier(result[0]?.dimensions.advertiser_id)!==id){gaps.invalidReport++;continue;}
++   const spend=number(result[0]?.metrics.spend);if(spend===null){gaps.invalidReport++;continue;}
++   sums[currency]=(sums[currency]??0)+spend;spendChecked++;
++  }catch{gaps.requestError++;}
++ }}
++ await Promise.all(Array.from({length:Math.min(3,ids.length)},worker));
++ return {active,statusChecked,spendChecked,gaps,authorized:ids.length,spend:Object.entries(sums).sort(([a],[b])=>a.localeCompare(b)).map(([currency,total])=>({currency,total})),fetchedAt:new Date().toISOString()};
++}
+diff --git a/src/services/performance.service.test.ts b/src/services/performance.service.test.ts
+--- a/src/services/performance.service.test.ts
++++ b/src/services/performance.service.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it, vi } from "vitest";
+-import { accountPerformance, adsCampaignPerformance, adsCreativePerformance, aggregatePerformance, performanceReport, productRankings, weeklyProductBreakdown } from "./performance.service";
++import { liveCampaignPerformance, livePerformanceTrend, accountPerformance, adsCampaignPerformance, adsCreativePerformance, aggregatePerformance, performanceReport, productRankings, weeklyProductBreakdown } from "./performance.service";
+ import { TikTokMcp } from "./tiktokMcp.service";
+ 
+ type Args = Record<string, unknown>;
+@@ -218,6 +218,34 @@
+     expect(result.current.coverage).toEqual({ ads: true, product: 2, live: 2, stores: 2 });
+     expect(result.current.sources.ads).toEqual({ spend: 10, gmv: null, orders: null });
+     expect(calls.filter(call => call.name === "gmv_max_report_get")).toHaveLength(4);
++  });
++
++  it("builds an exact whole-account daily chart without multiplying Ads by store count",async()=>{
++    const {client}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"81"},{store_id:"82"}]};
++      if(name==="report_integrated_get")return {list:[row({stat_time_day:current.from},{spend:"10",impressions:"200",clicks:"15",conversion:"2"})]};
++      const type=(args.filtering as {gmv_max_promotion_types:string[]}).gmv_max_promotion_types[0];
++      return {list:[row({stat_time_day:current.from},type==="PRODUCT"?{cost:"5",gross_revenue:"18",orders:"3"}:{cost:"2",gross_revenue:"4",orders:"1"})]};
++    });
++    const result=await accountPerformance(client,"78",current,current);
++    expect(result.current.days).toEqual([{date:current.from,values:{spend:24,gmv:44,orders:8,roi:44/24,adsSpend:10,impressions:200,clicks:15,conversions:2,ctr:7.5,cpc:10/15}}]);
++    expect(result.current.totals).toEqual({spend:24,gmv:44,orders:8,roi:44/24});
++  });
++
++  it("uses all-shops outcome fields for Creator LIVE, with exact ratios and no duplicated campaign coverage",async()=>{
++    const {client}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_campaign_get")return {list:[{campaign_id:"71",roi_protection_compensation_status:"IN_EFFECT"}]};
++      expect(args.store_ids).toEqual(["0"]);
++      expect(args.metrics).toContain("all_shops_gross_revenue");
++      expect(args.metrics).not.toContain("gross_revenue");
++      const daily=(args.dimensions as string[]).includes("stat_time_day");
++      return {list:[row({campaign_id:"71",...(daily?{stat_time_day:current.from}:{})},{cost:"10",net_cost:"0",all_shops_orders:"2",all_shops_gross_revenue:"100",all_shops_roi:"10",all_shops_cost_per_order:"5",live_views:"20","10_second_live_views":"5",live_follows:"1",tt_account_name:"Creator",identity_id:"123",target_roi_budget:"50",roas_bid:"4"})]};
++    });
++    const result=await liveCampaignPerformance(client,{advertiserId:"78",storeId:"0"},current,"creator");
++    const trend=await livePerformanceTrend(client,{advertiserId:"78",storeId:"0"},current,"creator");
++    expect(result.totals).toMatchObject({spend:10,netCost:0,gmv:100,orders:2,cpo:5,roi:10,views:20,views10s:5,follows:1,costPerView:.5,costPer10s:2});
++    expect(result.campaigns[0]?.settings).toMatchObject({accountName:"Creator",roiProtection:"IN_EFFECT",targetRoi:4});
++    expect(trend.days[0]).toMatchObject({spend:10,netCost:0,roi:10,cpo:5,views10s:5});
+   });
+ 
+   it("keeps an Ads campaign's objective and derives its own upper funnel rates", async () => {
+diff --git a/src/services/publicVideoMetadata.service.ts b/src/services/publicVideoMetadata.service.ts
+--- a/src/services/publicVideoMetadata.service.ts
++++ b/src/services/publicVideoMetadata.service.ts
+@@ -1,3 +1,4 @@
++import { downloadTikTokCover, type TikTokCover } from "./tiktokCover.service";
+ import axios from "axios";
+ 
+ export interface PublicVideoMetadata {
+@@ -85,3 +86,53 @@
+     ? `public_metadata_http_${error.response?.status ?? "unavailable"}`
+     : "public_metadata_unavailable";
+ }
++
++// Public, static cover only: no video playback, no signed-in session and no retries on rate-limit.
++const coverCache = new Map<string, { expires: number; cover: TikTokCover | undefined }>();
++const coverInflight = new Map<string, Promise<TikTokCover | undefined>>();
++let coverActive = 0;
++const coverWaiters: (()=>void)[] = [];
++async function coverSlot() {
++  if (coverActive >= 4) await new Promise<void>(resolve=>coverWaiters.push(resolve));
++  else coverActive++;
++  return () => { const next=coverWaiters.shift(); if(next)next();else coverActive--; };
++}
++function rememberCover(itemId:string,cover:TikTokCover|undefined) {
++  if(coverCache.size>=100)coverCache.delete(coverCache.keys().next().value!);
++  coverCache.set(itemId,{cover,expires:Date.now()+(cover?60*60_000:3*60_000)});
++}
++
++export function parsePublicPostCover(html: string, itemId: string): string | undefined {
++  if (!VIDEO_ID.test(itemId)) return;
++  const match = /<script\b[^>]*\bid=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
++  if (!match) return;
++  try {
++    const detail = JSON.parse(match[1])?.__DEFAULT_SCOPE__?.["webapp.video-detail"];
++    const item = detail?.itemInfo?.itemStruct;
++    if (detail?.statusCode !== 0 || item?.id !== itemId || item.privateItem === true || item.secret === true || item.forFriend === true) return;
++    return typeof item.video?.cover === "string" ? item.video.cover : undefined;
++  } catch { return; }
++}
++export async function fetchPublicPostCover(itemId: string, signal: AbortSignal): Promise<TikTokCover | undefined> {
++  if (!VIDEO_ID.test(itemId) || signal.aborted) return;
++  const cached = coverCache.get(itemId);
++  if (cached && cached.expires > Date.now()) return cached.cover;
++  const pending = coverInflight.get(itemId);
++  if (pending) return pending;
++  if (coverWaiters.length >= 40) return;
++  const task=(async()=>{
++    const release=await coverSlot();
++    try {
++      const deadline=AbortSignal.timeout(9000);
++      const response = await publicClient.get<string>(`https://www.tiktok.com/@_/video/${itemId}`, {
++        responseType: "text", signal: AbortSignal.any([deadline, AbortSignal.timeout(5000)])
++      });
++      const cover = await downloadTikTokCover(parsePublicPostCover(response.data, itemId), deadline);
++      rememberCover(itemId,cover);
++      return cover;
++    } catch { rememberCover(itemId,undefined); return; }
++    finally {release();}
++  })().finally(()=>coverInflight.delete(itemId));
++  coverInflight.set(itemId,task);
++  return task;
++}
+diff --git a/src/services/publicVideoMetadata.service.test.ts b/src/services/publicVideoMetadata.service.test.ts
+--- a/src/services/publicVideoMetadata.service.test.ts
++++ b/src/services/publicVideoMetadata.service.test.ts
+@@ -68,3 +68,18 @@
+     expect(await fetchPublicVideoMetadata(id)).toEqual({ username: null, postedAt: null, error: "public_metadata_http_429" });
+   });
+ });
++
++
++import { parsePublicPostCover } from "./publicVideoMetadata.service";
++describe("static public creative cover",()=>{
++  const id="7000000000000000001";
++  const url="https://p16-common-sign.tiktokcdn.com/cover.jpeg";
++  const html=(item:Record<string,unknown>,statusCode=0)=>'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">'+JSON.stringify({__DEFAULT_SCOPE__:{"webapp.video-detail":{statusCode,itemInfo:{itemStruct:item}}}})+'</script>';
++  it("requires exact public post identity",()=>{
++    expect(parsePublicPostCover(html({id,video:{cover:url}}),id)).toBe(url);
++    expect(parsePublicPostCover(html({id:"7000000000000000002",video:{cover:url}}),id)).toBeUndefined();
++    expect(parsePublicPostCover(html({id,privateItem:true,video:{cover:url}}),id)).toBeUndefined();
++    expect(parsePublicPostCover(html({id,video:{cover:url}},10204),id)).toBeUndefined();
++    expect(parsePublicPostCover(html({id,video:{}}),id)).toBeUndefined();
++  });
++});
+diff --git a/src/services/tiktokMcp.service.ts b/src/services/tiktokMcp.service.ts
+--- a/src/services/tiktokMcp.service.ts
++++ b/src/services/tiktokMcp.service.ts
+@@ -5,9 +5,9 @@
+ const protocol = "2025-03-26";
+ const readTools = [
+   "bc_asset_get", "auth_advertiser_get", "advertiser_info_get", "report_integrated_get", "advertiser_balance_get",
+-  "gmv_max_store_list_get", "gmv_max_report_get", "store_product_get",
+-  "creative_report_get", "gmv_max_identity_get", "gmv_max_video_get",
+-  "file_video_ad_info", "identity_video_info", "ad_get", "identity_video_get",
++  "gmv_max_store_list_get", "gmv_max_report_get", "gmv_max_campaign_get", "store_product_get",
++  "creative_report_get", "gmv_max_identity_get", "gmv_max_video_get", "account_user_get", "account_user_post_list_get",
++  "file_video_ad_info", "identity_video_info_get", "ad_get", "identity_video_get",
+ ] as const;
+ 
+ type ReadTool = (typeof readTools)[number];
+@@ -68,7 +68,7 @@
+   private requestId = 0;
+   private readonly deadline: AbortSignal;
+ 
+-  constructor(private readonly credential: string | AccessProvider, private readonly send: typeof fetch = fetch, timeoutMs = 52_000) {
++  constructor(private readonly credential: string | AccessProvider, private readonly send: typeof fetch = fetch, timeoutMs = 52_000, private readonly kind: "ads"|"social" = "ads") {
+     this.deadline = AbortSignal.timeout(timeoutMs);
+   }
+ 
+@@ -80,7 +80,7 @@
+   private async rpc(connection: Connection, method: string, params?: ObjectRecord, notification = false): Promise<ObjectRecord> {
+     const id = ++this.requestId;
+     try {
+-      const response = await this.send(endpoint, {
++      const response = await this.send(this.kind==="social"?"https://business-api.tiktok.com/open_mcp/tt-ads-mcp-organic-social":endpoint, {
+         method: "POST",
+         redirect: "error",
+         signal: AbortSignal.any([this.deadline, AbortSignal.timeout(15_000)]),
+@@ -139,7 +139,17 @@
+     await this.rpc(connection, "notifications/initialized", undefined, true);
+   }
+ 
++  async listReadTools():Promise<ObjectRecord[]> {
++    const connection=this.connection??=this.connect();
++    connection.initialized??=this.initialize(connection);
++    await connection.initialized;
++    const result=await this.rpc(connection,"tools/list",{});
++    return Array.isArray(result.tools)?result.tools.map(asObject).filter(tool=>tool.name==="account_user_get"||tool.name==="account_user_post_list_get"):[];
++  }
++
+   async call(name: ReadTool, args: ObjectRecord): Promise<ObjectRecord> {
++    if (this.kind==="social" && name!=="account_user_get" && name!=="account_user_post_list_get") throw upstreamError();
++    if (this.kind==="ads" && (name==="account_user_get" || name==="account_user_post_list_get")) throw upstreamError();
+     if (!readTools.includes(name)) throw upstreamError();
+     let refreshed = false;
+     for (let attempt = 0; ; attempt += 1) {
+diff --git a/src/routes/organic.route.ts b/src/routes/organic.route.ts
+new file mode 100644
+--- /dev/null
++++ b/src/routes/organic.route.ts
+@@ -0,0 +1,128 @@
++import { Router } from "express";
++import { randomBytes, createHash } from "node:crypto";
++import { promises as fs } from "node:fs";
++import path from "node:path";
++import { z } from "zod";
++import { requireAuth, requireAdmin } from "../middleware/auth";
++import { AppError, ValidationError } from "../utils/errors";
++import { TikTokMcp, asObject } from "../services/tiktokMcp.service";
++import { performanceClient, performanceAccounts, performanceAccount, adsCreativePerformance } from "../services/performance.service";
++export const organicRouter=Router();
++const base="https://business-api.tiktok.com/open_mcp/tt-ads-mcp-organic-social";
++const oauth=base+"/oauth/tiktok";
++// Opt-in local/staging preview only. Production credentials and callback design require review.
++const redirect=process.env.WB_ORGANIC_REDIRECT_URI??"";
++const ui=process.env.WB_ORGANIC_UI_URL??"";
++const scopes=["user.info.basic","user.info.username","user.info.stats","user.info.profile","user.insights","video.list","video.insights"];
++const tokenFile=process.env.WB_ORGANIC_TOKEN_FILE??"";
++const privateDir=path.dirname(tokenFile);
++const approvedHandle=(process.env.WB_ORGANIC_HANDLE??"").replace(/^@/,"").toLowerCase();
++const previewEnabled=process.env.WB_ORGANIC_PREVIEW_ENABLED==="1"&&path.isAbsolute(tokenFile)&&!!redirect&&!!ui&&!!approvedHandle;
++// Token store is deliberately a private preview-only file; never check this file into Git.
++organicRouter.use((_req,res,next)=>{if(!previewEnabled){res.status(503).json({error:{code:"ORGANIC_PREVIEW_DISABLED",message:"Organic preview not configured"}});return;}next();});
++const handleSchema=z.string().trim().transform(s=>s.replace(/^@/,"").toLowerCase()).pipe(z.string().regex(/^[a-z0-9_.]{1,24}$/));
++type Token={clientId:string;handle:string;access:string;refresh:string;expires:number;openId?:string};
++type Pending={clientId:string;handle:string;verifier:string;expires:number};
++const pending=new Map<string,Pending>();
++let lastError:string|null=null;
++let refreshing:Promise<Token>|undefined;
++const error=(message:string,code="ORGANIC_NOT_AVAILABLE")=>new AppError(message,code,502);
++const str=(v:unknown)=>typeof v==="string"?v:"";
++const num=(v:unknown)=>v===null||v===undefined||v===""?null:typeof v==="number"&&Number.isFinite(v)?v:typeof v==="string"&&/^\d+(\.\d+)?$/.test(v.trim())?Number(v):null;
++const row=(v:unknown)=>asObject(v);
++async function json(url:string,init:RequestInit){const res=await fetch(url,{...init,redirect:"error",signal:AbortSignal.timeout(12000)});if(!res.ok)throw error("TikTok ยังไม่อนุมัติการเชื่อมต่อ กรุณาตรวจบัญชีและลองใหม่");return row(await res.json())}
++async function loadToken():Promise<Token|null>{try{let t=JSON.parse(await fs.readFile(tokenFile,"utf8")) as Token;return t.handle&&t.clientId&&t.access&&t.refresh?t:null}catch{return null}}
++async function saveToken(t:Token){await fs.mkdir(privateDir,{recursive:true,mode:0o700});const tmp=tokenFile+"."+randomBytes(8).toString("hex");await fs.writeFile(tmp,JSON.stringify(t),{mode:0o600,flag:"wx"});await fs.rename(tmp,tokenFile)}
++function parseToken(raw:Record<string,unknown>,p:{clientId:string;handle:string;openId?:string;refresh?:string}):Token{
++ const t=raw.access_token?raw:row(raw.data);const access=str(t.access_token),refresh=str(t.refresh_token)||p.refresh||"",ex=num(t.expires_in);
++ if(!access||!refresh||!ex)throw error("TikTok ไม่คืน token ที่ต่ออายุได้");
++ const granted=Array.isArray(t.scope)?t.scope.map(String):str(t.scope).split(/[ ,]+/).filter(Boolean);
++ if(granted.some(s=>!scopes.includes(s)))throw error("TikTok ส่งสิทธิ์เกินขอบเขต Read-only จึงไม่ได้บันทึกการเชื่อมต่อ");
++ return {clientId:p.clientId,handle:p.handle,access,refresh,expires:Date.now()+ex*1000,openId:str(t.open_id)||p.openId};
++}
++async function token():Promise<Token>{const t=await loadToken();if(!t)throw error("ยังไม่ได้เชื่อมบัญชี TikTok Organic","ORGANIC_CONNECT_REQUIRED");if(t.expires>Date.now()+60000)return t;
++ refreshing??=(async()=>{const raw=await json(oauth+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"refresh_token",client_id:t.clientId,refresh_token:t.refresh})});const fresh=parseToken(raw,t);await saveToken(fresh);return fresh})().finally(()=>refreshing=undefined);return refreshing}
++const socialClient=(t:Token)=>new TikTokMcp(t.access,fetch,45000,"social");
++type Schema={type?:string;properties?:Record<string,Schema>;required?:string[];items?:Schema;default?:unknown;maximum?:number};
++const socialFields=["item_id","thumbnail_url","caption","likes","comments","shares","video_views","create_time","total_time_watched","average_time_watched","reach","full_video_watched_rate","impression_sources"];
++function toolArgs(schema:Schema,t:Token,fields:string[],cursor?:unknown){
++ const properties=schema.properties??{},out:Record<string,unknown>={};
++ for(const [key,prop] of Object.entries(properties)){
++  if(key==="business_id"&&t.openId)out[key]=t.openId;
++  if(key==="fields")out[key]=prop.type==="string"?JSON.stringify(fields):fields;
++  if(key==="max_count"||key==="page_size"||key==="count")out[key]=Math.min(prop.maximum??20,20);
++  if(cursor!==undefined&&["cursor","offset","page"].includes(key))out[key]=cursor;
++  if(key==="filters"&&schema.required?.includes(key))out[key]=prop.type==="string"?"{}":{};
++ }
++ for(const k of schema.required??[])if(out[k]===undefined){
++   if(properties[k]?.default!==undefined)out[k]=properties[k]!.default;
++   else throw error("TikTok ต้องการข้อมูลการเชื่อมต่อเพิ่มเติม ("+k+")");
++ }
++ return out;
++}
++async function getSchema(client:TikTokMcp,name:string){const list=await client.listReadTools();const match=list.find(t=>t.name===name);if(!match)throw error("บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้ "+name);return row(match.inputSchema) as Schema}
++async function identity(client:TikTokMcp,t:Token){const schema=await getSchema(client,"account_user_get");
++ const d=await client.call("account_user_get",toolArgs(schema,t,["username","display_name","followers_count"]));
++ const profile=row(d.user??d.business_account??d.account??d);
++ const username=str(profile.username).replace(/^@/,"").toLowerCase();
++ if(username!==t.handle)throw error("บัญชีที่ TikTok ส่งกลับไม่ตรงกับ @"+t.handle+" จึงหยุดการอ่านและไม่แสดงข้อมูล","ORGANIC_ACCOUNT_MISMATCH");
++ return {username,displayName:str(profile.display_name)||username,followers:num(profile.followers_count)}
++}
++organicRouter.get("/callback",async(req,res)=>{
++ const key=str(req.query.state), p=pending.get(key);pending.delete(key);
++ if(!p||p.expires<Date.now()||!str(req.query.code)){lastError="การอนุญาตไม่สำเร็จหรือหมดเวลา";return res.redirect(303,ui)}
++ try{const raw=await json(oauth+"/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"authorization_code",client_id:p.clientId,code:str(req.query.code),redirect_uri:redirect,code_verifier:p.verifier})});
++ const t=parseToken(raw,p);await identity(socialClient(t),t);await saveToken(t);lastError=null;}catch(e){lastError=e instanceof AppError?e.message:"ตรวจสอบบัญชีที่เชื่อมต่อไม่ได้ ยังไม่ได้บันทึกสิทธิ์"}
++ res.redirect(303,ui)
++});
++organicRouter.use(requireAuth,requireAdmin,(_req,res,next)=>{res.set("Cache-Control","private, no-store");next()});
++organicRouter.get("/status",async(_req,res,next)=>{try{const t=await loadToken();res.json({connected:!!t,handle:t?.handle??null,lastError,readOnly:true,source:"TikTok Social MCP"})}catch(e){next(e)}});
++organicRouter.post("/connect",async(req,res,next)=>{try{
++ const parsed=handleSchema.safeParse(req.body?.handle);if(!parsed.success||parsed.data!==approvedHandle)throw new ValidationError("กรอก @username ของ WhaleBuddy ให้ถูกต้อง");
++ const existing=await loadToken();if(existing&&existing.handle!==parsed.data)throw new ValidationError("ระบบผูกกับ @"+existing.handle+" แล้ว ไม่เปลี่ยนบัญชีในขั้นตอนนี้");
++ const registration=await json(oauth+"/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_name:"WhaleBuddy Organic Tracker (Local Preview)",redirect_uris:[redirect],grant_types:["authorization_code","refresh_token"],response_types:["code"],token_endpoint_auth_method:"none"})});
++ const clientId=str(registration.client_id);if(!clientId)throw error("TikTok ไม่คืน client_id");
++ const verifier=randomBytes(48).toString("base64url"),state=randomBytes(32).toString("base64url"), challenge=createHash("sha256").update(verifier).digest("base64url");
++ for(const [k,p] of pending)if(p.expires<Date.now())pending.delete(k);
++ pending.set(state,{clientId,handle:parsed.data,verifier,expires:Date.now()+10*60_000});lastError=null;
++ const url=new URL(oauth+"/authorize");url.search=new URLSearchParams({client_id:clientId,response_type:"code",redirect_uri:redirect,scope:scopes.join(" "),state,code_challenge:challenge,code_challenge_method:"S256"}).toString();
++ res.json({url:url.toString()})
++ }catch(e){next(e)}});
++type Post={id:string;caption:string;publishedAt:string|null;thumbnail:string|null;views:number|null;likes:number|null;comments:number|null;shares:number|null;reach:number|null;watchSeconds:number|null;fullWatchRate:number|null};
++type Feed={profile:{username:string;displayName:string;followers:number|null};posts:Post[];checkedAt:string;partial:boolean};
++let cached:Feed|null=null,inflight:Promise<Feed>|null=null;
++function coverUrl(value:unknown){const s=str(value);try{const u=new URL(s);if(u.protocol==="https:"&&!u.username&&!u.password&&["tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","tiktokcdn-in.com","tiktokcdn.net"].some(h=>u.hostname.endsWith("."+h)))return s;}catch{}return null}
++async function readFeed():Promise<Feed>{
++ const t=await token(),client=socialClient(t),profile=await identity(client,t);
++ const schema=await getSchema(client,"account_user_post_list_get"),data=await client.call("account_user_post_list_get",toolArgs(schema,t,socialFields));
++ let raw=data.video_list??data.list??data.videos??data.items;
++ if(!Array.isArray(raw))throw error("TikTok ไม่ได้คืนรายการโพสต์ในรูปแบบที่ตรวจสอบได้");
++ const posts=raw.map(row).flatMap((v):Post[]=>{
++  const id=str(v.item_id??v.id);if(!/^\d{16,24}$/.test(id))return [];
++  const n=num(v.create_time);const seconds=n&&n>1e12?n/1000:n;const publishedAt=seconds&&seconds>1000000000&&seconds<4102444800?new Date(seconds*1000).toISOString():null;
++  return [{id,caption:str(v.caption??v.video_description),publishedAt,thumbnail:coverUrl(v.thumbnail_url),views:num(v.video_views??v.view_count),likes:num(v.likes??v.like_count),comments:num(v.comments??v.comment_count),shares:num(v.shares??v.share_count),reach:num(v.reach),watchSeconds:num(v.average_time_watched),fullWatchRate:num(v.full_video_watched_rate)}]
++ });
++ return {profile,posts,checkedAt:new Date().toISOString(),partial:data.has_more===true||row(data.page_info).has_more===true||raw.length>=20}
++}
++async function feed(force=false){if(!force&&cached&&Date.now()-Date.parse(cached.checkedAt)<300000)return cached;
++ inflight??=readFeed().then(x=>cached=x).finally(()=>inflight=null);return inflight}
++organicRouter.get("/feed",async(req,res,next)=>{try{res.json(await feed(req.query.refresh==="1"))}catch(e){next(e)}});
++organicRouter.get("/ads",async(req,res,next)=>{try{
++ const p=z.object({advertiserId:z.string().regex(/^\d{1,24}$/),from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).safeParse(req.query);
++ if(!p.success)throw new ValidationError("ช่วงวันที่ไม่ถูกต้อง");
++ const {advertiserId,from,to}=p.data;const days=(Date.parse(to)-Date.parse(from))/86400000+1;if(!Number.isInteger(days)||days<1||days>31)throw new ValidationError("เลือกช่วงวันที่ไม่เกิน 31 วัน");
++ const own=(await performanceAccounts(performanceClient())).filter(a=>/whalebuddy|เวลบัดดี้/i.test(a.name)&&!/agency|greenforst/i.test(a.name));
++ if(!own.some(a=>a.id===advertiserId))throw new ValidationError("เลือกเฉพาะบัญชีโฆษณาของ WhaleBuddy");
++ const f=await feed(), allowed=new Set(f.posts.map(p=>p.id)),client=performanceClient(advertiserId,110000),info=await performanceAccount(client,advertiserId);
++ const rows:Record<string,{spend:number|null;impressions:number|null;clicks:number|null;videoViews:number|null;conversions:number|null}>={};
++ let page=1,totalPages=1;
++ for(;page<=Math.min(totalPages,4);page++){const data=await adsCreativePerformance(client,advertiserId,{from,to},page,"VIDEO",undefined,"none");totalPages=data.pages;
++  for(const c of data.creatives)if(c.videoId&&allowed.has(c.videoId)){
++   const old=rows[c.videoId]??{spend:null,impressions:null,clicks:null,videoViews:null,conversions:null};
++   for(const k of ["spend","impressions","clicks","videoViews","conversions"] as const){const v=c.values[k];if(typeof v==="number")old[k]=(old[k]??0)+v}
++   rows[c.videoId]=old;
++  }
++ }
++ res.json({rows,currency:info.currency,from,to,checkedAt:new Date().toISOString(),partial:totalPages>4||f.partial});
++ }catch(e){next(e)}});
++organicRouter.get("/ads-accounts",async(_req,res,next)=>{try{res.json({accounts:(await performanceAccounts(performanceClient())).filter(a=>/whalebuddy|เวลบัดดี้/i.test(a.name)&&!/agency|greenforst/i.test(a.name))})}catch(e){next(e)}});

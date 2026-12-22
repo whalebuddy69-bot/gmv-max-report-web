@@ -98,7 +98,7 @@ export function fetchProductRankings(advertiserId: string, storeId: string, curr
 }
 
 const accountPeriod = z.object({
-  totals: values,
+  totals: values, days:z.array(z.object({date:z.string(),values})).optional(), adsMetrics:values.optional(),
   sources: z.object({ ads: values, product: values, live: values }),
   coverage: z.object({ ads: z.boolean(), product: z.number(), live: z.number(), stores: z.number() }),
 });
@@ -150,6 +150,10 @@ const creativeCover = z.object({
   base64: z.string().min(1).max(1_398_104).regex(/^[A-Za-z0-9+/]+={0,2}$/),
   width: z.number().int().min(1).max(4096), height: z.number().int().min(1).max(4096),
 });
+export type StaticCreativeCover=z.infer<typeof creativeCover>;
+export function fetchPublicCreativeCover(advertiserId:string,postId:string,signal:AbortSignal){
+  return request(z.object({cover:creativeCover.nullable()}),"Creative cover",()=>http.get("/performance/ads/public-post-cover",{params:{advertiserId,postId},signal,timeout:28_000}));
+}
 const creativeCoverGroup = z.object({
   status: z.enum(["confirmed", "unconfirmed"]),
   cachedAt: z.string().datetime().optional(),
@@ -171,9 +175,9 @@ export function fetchCreativeCovers(filters: PerformanceFilters, signal: AbortSi
 
 export type CreativeMaterial = "VIDEO" | "IMAGE" | "INSTANT_PAGE";
 
-export function fetchAdsCreatives(advertiserId: string, current: DateRange, page: number, material: CreativeMaterial, signal: AbortSignal, campaignId?: string) {
+export function fetchAdsCreatives(advertiserId: string, current: DateRange, page: number, material: CreativeMaterial, signal: AbortSignal, campaignId?: string, coverMode?: "none" | "only") {
   return request(z.object({ creatives: z.array(creative.extend({link:z.string().regex(/^https:\/\/www\.tiktok\.com\/@\/video\/\d{16,24}$/).nullish(),cover:creativeCover.nullish()})), total: z.number(), page: z.number(), pages: z.number() }), "Ads Creatives", () =>
-    http.get("/performance/ads/creatives", { signal, params: { advertiserId, ...current, page, material, campaignId } }));
+    http.get("/performance/ads/creatives", { signal, params: { advertiserId, ...current, page, material, campaignId, coverMode } }));
 }
 
 export async function fetchProductCampaigns(advertiserId: string, storeId: string, current: DateRange, signal: AbortSignal) {

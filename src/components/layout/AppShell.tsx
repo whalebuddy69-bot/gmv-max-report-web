@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { to: "/performance", label: "TikTok", icon: Activity, end: false },
+  { to: "/organic-content", label: "Organic Content", icon: LayoutDashboard, end: false },
   { to: "/meta", label: "Meta", icon: ChartNoAxesCombined, end: false },
   { to: "/billing", label: "Billing", icon: CreditCard, end: false },
   { to: "/customers", label: "Customers", icon: Users, end: false },
@@ -29,7 +30,7 @@ export function AppShell() {
         </NavLink>
 
         <nav aria-label="เมนูหลัก" className="order-3 flex w-full flex-wrap items-center gap-1 sm:order-none sm:w-auto">
-          {NAV_ITEMS.filter(item => isAdmin || (item.to !== "/performance" && item.to !== "/meta" && item.to !== "/customers" && item.to !== "/billing" && item.to !== "/shop-insights")).map((item) => (
+          {NAV_ITEMS.filter(item => isAdmin || (item.to !== "/performance" && item.to !== "/organic-content" && item.to !== "/meta" && item.to !== "/customers" && item.to !== "/billing" && item.to !== "/shop-insights")).map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

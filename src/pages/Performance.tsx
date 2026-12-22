@@ -9,13 +9,14 @@ import {
   CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  fetchAccountSummary, fetchAdsAdvertisedVideos, fetchAdsCampaigns, fetchAdsCreatives, fetchProductCampaigns,
+  fetchAccountSummary, fetchAdsAdvertisedVideos, fetchAdsCampaigns, fetchAdsCreatives, fetchPublicCreativeCover, type StaticCreativeCover, fetchProductCampaigns,
   fetchPerformanceAccount, fetchPerformanceAccounts, fetchPerformanceReport, fetchPerformanceStores,
   fetchProductRankings, type CreativeMaterial, type DateRange, type MetricValues, type PerformanceFilters,
   type PerformanceReport, type RankEntry, type Section,
 } from "@/api/performance";
 import { useAuthStore } from "@/store/authStore";
 import { lazy, Suspense } from "react";
+import { BulkReportExport } from "@/components/report/BulkReportExport";
 import { WeeklyPowerPointExport } from "@/components/report/WeeklyPowerPointExport";
 import { productSpendChart } from "@/lib/productSpendChart";
 import { funnelStage } from "@/lib/reportFunnel";
@@ -24,9 +25,16 @@ import { CreatorDeliveryFunnel } from "@/components/report/CreatorDeliveryFunnel
 import { CreativeAuthorizationPanel } from "@/components/report/CreativeAuthorizationPanel";
 import { CreatorTierPanel } from "@/components/report/CreatorTierPanel";
 import { campaignMetricOptions, campaignMetricDefaults, readCampaignMetrics, withCampaignRates, type CampaignMetric } from "@/lib/campaignMetrics";
+import { LiveCampaignPerformance } from "@/components/report/LiveCampaignPerformance";
 import { DateRangePicker } from "@/components/shared/DateRangePicker";
 import "./performance.css";
 
+function CreativeStaticCover({advertiserId,postId,cover,name,adsLoading}:{advertiserId:string;postId?:string|null;cover?:StaticCreativeCover|null;name:string;adsLoading:boolean}){
+  const image=useQuery({queryKey:["performance","creative-public-cover",advertiserId,postId],queryFn:({signal})=>fetchPublicCreativeCover(advertiserId,postId!,signal),enabled:!cover&&!!postId&&/^\d{16,22}$/.test(postId),staleTime:3*60_000,gcTime:60*60_000,retry:false,refetchOnWindowFocus:false});
+  const actual=cover??image.data?.cover;
+  const loading=!actual&&(image.isFetching||adsLoading);
+  return actual?<img loading="lazy" alt={"ภาพปก "+name} width={120} height={180} src={`data:${actual.mime};base64,${actual.base64}`}/>:<div className="wb-creative-placeholder" aria-label={loading?"กำลังโหลดภาพปก":"ยังไม่มีภาพปก"}>{loading?"กำลังโหลดภาพปก…":"TikTok ไม่ส่งภาพปก"}</div>;
+}
 const LiveDailyReport = lazy(() => import("@/components/report/LiveDailyReport").then(module => ({ default: module.LiveDailyReport })));
 type View = "overview" | Section;
 const sources = [
@@ -37,12 +45,14 @@ const sources = [
 const tabs = [{ id: "overview", title: "Overview", icon: Activity }, ...sources] as const;
 
 const metrics = {
+  adsSpend: { label: "Ads Manager Cost", format: "money", icon: Wallet },
   spend: { label: "ยอดใช้จ่าย", format: "money", icon: Wallet },
   impressions: { label: "Impressions", format: "count", icon: Eye },
   clicks: { label: "Clicks", format: "count", icon: MousePointer2 },
   conversions: { label: "Conversions", format: "count", icon: Activity },
   purchase: { label: "Purchase", format: "count", icon: ShoppingCart },
   roas: { label: "ROAS", format: "ratio", icon: ChartNoAxesCombined },
+  costPerConversion: { label: "Cost / Conversion", format: "money", icon: CircleDollarSign },
   costPerPurchase: { label: "Cost per Purchase", format: "money", icon: CircleDollarSign },
   reach: { label: "Reach", format: "count", icon: Eye },
   cpm: { label: "CPM", format: "money", icon: CircleDollarSign },
@@ -385,6 +395,80 @@ function ProductRankings({ filters, currency }: { filters: PerformanceFilters; c
   </section>;
 }
 
+const adsTrendMetrics = ["spend","impressions","clicks","conversions","ctr","cpc","cpm","costPerConversion"] as const;
+type AdsTrendMetric=typeof adsTrendMetrics[number];
+const validTrendMetric=(x:unknown):x is AdsTrendMetric=>typeof x==="string"&&(adsTrendMetrics as readonly string[]).includes(x);
+function prefs(key:string, defaults:AdsTrendMetric[], max:number){
+  try{const raw:unknown=JSON.parse(localStorage.getItem(key)??"null");
+    if(Array.isArray(raw)){const list=[...new Set(raw.filter(validTrendMetric))].slice(0,max);if(list.length)return list;}
+  }catch{}
+  return defaults;
+}
+function adsDailyMetric(values:MetricValues,metric:AdsTrendMetric){
+  const spend=values.spend,denominator=metric==="cpm"?values.impressions:values.conversions;
+  if(metric==="cpm"||metric==="costPerConversion"){
+    return typeof spend==="number"&&typeof denominator==="number"&&denominator>0?spend/denominator*(metric==="cpm"?1000:1):null;
+  }
+  const value=values[metric];return typeof value==="number"&&Number.isFinite(value)?value:null;
+}
+function AdsMetricTrend({report,filters,currency}:{report:PerformanceReport;filters:PerformanceFilters;currency:string|null}){
+  const [cards,setCards]=useState<AdsTrendMetric[]>(()=>prefs("wb:ads-kpi-metrics:v1",["spend","impressions","clicks","conversions"],8));
+  const [selected,setSelected]=useState<AdsTrendMetric[]>(()=>prefs("wb:ads-daily-trend:v1",["spend"],3));
+  function save(key:string,value:AdsTrendMetric[]){try{localStorage.setItem(key,JSON.stringify(value));}catch{}}
+  function toggleCard(metric:AdsTrendMetric){
+    const next=cards.includes(metric)?cards.filter(x=>x!==metric):[...cards,metric];
+    if(!next.length)return;setCards(next);save("wb:ads-kpi-metrics:v1",next);
+  }
+  function toggleTrend(metric:AdsTrendMetric){
+    const next=selected.includes(metric)?selected.filter(x=>x!==metric):selected.length<3?[...selected,metric]:[...selected.slice(1),metric];
+    if(!next.length)return;setSelected(next);save("wb:ads-daily-trend:v1",next);
+  }
+  const dayMap=new Map(report.current.days.map(d=>[d.date,d.values]));
+  const rows=Array.from({length:daysIn(filters.current)},(_,i)=>{
+    const date=shiftDate(filters.current.from,i),values=dayMap.get(date)??{};
+    return {date,...Object.fromEntries(selected.map(metric=>[metric,adsDailyMetric(values,metric)]))};
+  });
+  const hasData=rows.some(row=>selected.some(metric=>(row as Record<string,unknown>)[metric]!=null));
+  const dayLabel=(d:string)=>formatDay.format(new Date(d));
+  const totalValues=(data:MetricValues):MetricValues=>({...data,cpm:adsDailyMetric(data,"cpm"),costPerConversion:adsDailyMetric(data,"costPerConversion")});
+  const now=totalValues(report.current.totals),previous=totalValues(report.comparison.totals);
+  return <>
+    <details className="wb-panel wb-metric-picker wb-kpi-settings" open={undefined}>
+      <summary>Customize Metrics <span>การ์ดด้านบน {cards.length} ตัว</span></summary>
+      <div className="wb-metric-picker-body"><p>เลือกเมตริกที่ต้องการแสดงบนการ์ด · ไม่เปลี่ยนแปลงข้อมูลต้นทาง</p>
+        <fieldset><legend>ตัวชี้วัดภาพรวม Ads Manager</legend><div className="wb-metric-picker-options">
+          {adsTrendMetrics.map(metric=><label key={metric}><input type="checkbox" checked={cards.includes(metric)} disabled={cards.length===1&&cards.includes(metric)} onChange={()=>toggleCard(metric)}/>{metrics[metric].label}</label>)}
+        </div></fieldset>
+      </div>
+    </details>
+    <div className="wb-kpi-grid">
+      {cards.map(metric=>{const Icon=metrics[metric].icon;const index=selected.indexOf(metric);return <button key={metric} type="button" aria-pressed={index>=0} title="กดเพื่อเลือกเส้นกราฟรายวัน" className="wb-panel wb-kpi wb-selectable-kpi" onClick={()=>toggleTrend(metric)} style={index>=0?{borderColor:spendColors[index]}:undefined}>
+        <span className="wb-kpi-icon"><Icon size={18} aria-hidden/></span>
+        <MetricValue metric={metric} values={now} previous={previous} currency={currency}/>
+        <span className="wb-kpi-previous">ช่วงเปรียบเทียบ {display(metric,previous[metric],currency)}</span>
+        {index>=0&&<span className="wb-trend-selection" style={{color:spendColors[index]}}>● แสดงในกราฟ</span>}
+      </button>})}
+    </div>
+    <section className="wb-panel wb-panel-padded" aria-label="แนวโน้ม Ads Manager">
+      <div className="wb-section-heading"><div><h3>แนวโน้ม Performance รายวัน</h3><p>{dayLabel(filters.current.from)} – {dayLabel(filters.current.to)} · เลือกได้สูงสุด 3 เมตริก · แต่ละเส้นใช้แกนตามหน่วยจริง</p></div>
+      <span>{selected.length}/3 เมตริก</span></div>
+      <div className="wb-trend-picker" aria-label="เลือกเมตริกกราฟ">
+        {adsTrendMetrics.map(metric=>{const i=selected.indexOf(metric);return <button key={metric} type="button" aria-pressed={i>=0} className="wb-trend-chip" onClick={()=>toggleTrend(metric)} style={i>=0?{borderColor:spendColors[i],color:spendColors[i]}:undefined}>{i>=0?"● ":""}{metrics[metric].label}</button>})}
+      </div>
+      <p className="wb-note">กดการ์ดด้านบนหรือเลือกจากรายการนี้ได้เลย ถ้าเลือกตัวที่ 4 ระบบจะแทนตัวแรก · — หมายถึงไม่พบข้อมูล ไม่ใช่ศูนย์</p>
+      {!hasData?<StateMessage message="ไม่พบข้อมูลของเมตริกที่เลือกในช่วงนี้"/>:<div className="wb-chart" role="img" aria-label="กราฟแนวโน้ม Ads Manager ตามเมตริกที่เลือก">
+        <ResponsiveContainer width="100%" height="100%" minWidth={0}><LineChart data={rows} margin={{top:16,right:12,bottom:4,left:0}}>
+          <CartesianGrid stroke="#e7edf8" vertical={false}/><XAxis dataKey="date" minTickGap={22} tickLine={false} axisLine={false} tick={{fill:"#60708c",fontSize:12}} tickFormatter={dayLabel}/>
+          {selected.map((metric,i)=><YAxis key={metric} yAxisId={metric} orientation={i===0?"left":"right"} width={65} tick={{fill:spendColors[i],fontSize:11}} tickLine={false} axisLine={{stroke:spendColors[i]}} tickFormatter={(v:number)=>metrics[metric].format==="percent"?decimal.format(v)+"%":compact.format(v)}/>)}
+          <Tooltip filterNull={false} labelFormatter={v=>dayLabel(String(v))} formatter={(value,name,entry)=>[display(entry.dataKey as AdsTrendMetric,typeof value==="number"?value:null,currency),name]}/>
+          {selected.map((metric,i)=><Line key={metric} yAxisId={metric} dataKey={metric} name={metrics[metric].label} stroke={spendColors[i]} strokeWidth={2.8} connectNulls={false} isAnimationActive={false} dot={rows.length<=31} activeDot={{r:5}}/>)}
+        </LineChart></ResponsiveContainer>
+      </div>}
+      <details className="wb-trend-table"><summary>ดูตัวเลขรายวัน</summary><table><thead><tr><th>วันที่</th>{selected.map(metric=><th key={metric}>{metrics[metric].label}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.date}><th scope="row">{dayLabel(row.date)}</th>{selected.map(metric=><td key={metric}>{display(metric,(row as Record<string,unknown>)[metric] as number|null,currency)}</td>)}</tr>)}</tbody></table></details>
+    </section>
+  </>;
+}
+
 function SectionPanel({ section, filters, currency }: { section: Section; filters: PerformanceFilters; currency: string | null }) {
   const menu = sectionMetrics[section];
   const query = useSectionReport(section, filters);
@@ -398,7 +482,7 @@ function SectionPanel({ section, filters, currency }: { section: Section; filter
   </>;
 
   return <>
-    <div className="wb-kpi-grid">
+    {section==="ads"?<AdsMetricTrend report={report} filters={filters} currency={currency}/>:<><div className="wb-kpi-grid">
       {menu.slice(0, 4).map(item => {
         const Icon = metrics[item].icon;
         return <article key={item} className="wb-panel wb-kpi wb-static-kpi">
@@ -409,7 +493,8 @@ function SectionPanel({ section, filters, currency }: { section: Section; filter
       })}
     </div>
     {query.isError&&<p className="wb-refresh-error" role="alert">รีเฟรชไม่สำเร็จ · {errorText(query.error)}</p>}
-    <SpendingTrend filters={filters} currency={currency} />
+    <SpendingTrend filters={filters} currency={currency}/></>}
+    {section==="ads"&&query.isError&&<p className="wb-refresh-error" role="alert">รีเฟรชไม่สำเร็จ · {errorText(query.error)}</p>}
     {section==="live"&&<LiveAnalysisMetrics key={JSON.stringify(filters)} report={report} filters={filters} currency={currency} />}
     {section === "ads" && <AdsDetails key={`${filters.advertiserId}:${filters.current.from}:${filters.current.to}`} filters={filters} currency={currency} />}
     {section === "product" && <>
@@ -431,6 +516,7 @@ export function PerformancePage() {
     const value = params.get(key) ?? "";
     return /^\d{1,24}$/.test(value) ? value : "";
   };
+  const [liveMode,setLiveMode]=useState<"shop"|"creator">(()=>params.get("liveMode")==="creator"?"creator":"shop");
   const [advertiserId, setAdvertiserId] = useState(() => initialId("advertiserId"));
   const [selectedShop, setSelectedShop] = useState(() => initialId("storeId"));
   const chooseInitialRanges = () => {
@@ -456,7 +542,7 @@ export function PerformancePage() {
   const stores = useQuery({
     queryKey: ["performance", "stores", advertiserId],
     queryFn: ({ signal }) => fetchPerformanceStores(advertiserId, signal),
-    enabled: isAdmin && Boolean(advertiserId), staleTime: refreshedEvery, retry: false,
+    enabled: isAdmin && Boolean(advertiserId) && (view!=="live"||liveMode==="shop"), staleTime: refreshedEvery, retry: false,
   });
   const storeId = selectedShop
     ? stores.data?.find(store => store.id === selectedShop)?.id ?? ""
@@ -484,14 +570,18 @@ export function PerformancePage() {
           </button>)}
         </nav>
         <div className="wb-panel wb-controls">
-          <label className="wb-field"><span>บัญชีโฆษณา</span>
+          {view==="live"&&<div className="wb-live-mode-selector"><span>ประเภท LIVE GMV Max</span><div role="group" aria-label="ประเภท LIVE GMV Max">
+            <button type="button" aria-pressed={liveMode==="shop"} onClick={()=>setLiveMode("shop")}>Shop LIVE GMV Max</button>
+            <button type="button" aria-pressed={liveMode==="creator"} onClick={()=>setLiveMode("creator")}>Continuous Ads · Creator</button>
+          </div><small>{liveMode==="shop"?"เลือกบัญชีโฆษณาและร้าน GMV Max":"เลือกบัญชีโฆษณาของ Creator · ไม่อิงร้านค้า · All shops"}</small></div>}
+          <label className="wb-field"><span>{view==="live"&&liveMode==="creator"?"บัญชีโฆษณา Creator":"บัญชีโฆษณา"}</span>
             <select value={advertiserId} onChange={event => { setAdvertiserId(event.target.value); setSelectedShop(""); }}
               disabled={!accounts.data?.length}>
               <option value="">{accounts.isPending ? "กำลังโหลดบัญชี…" : "เลือกบัญชีโฆษณา"}</option>
               {accounts.data?.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
           </label>
-          {<label className="wb-field"><span>ร้านค้า GMV Max</span>
+          {(view!=="live"||liveMode==="shop")&&<label className="wb-field"><span>ร้านค้า GMV Max</span>
             <select value={storeId} onChange={event => setSelectedShop(event.target.value)} disabled={!stores.data?.length}>
               <option value="">{advertiserId && stores.isPending ? "กำลังโหลดร้านค้า…" : "เลือกร้านค้า"}</option>
               {stores.data?.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
@@ -499,15 +589,16 @@ export function PerformancePage() {
           </label>}
           <DateRangePicker reportMode maxDays={maxPerformanceDays} dateFrom={dates.current.from} dateTo={dates.current.to}
             onChange={(from,to) => { const current={from,to}; setDates({current,comparison:priorPeriod(current)}); }} />
-          <WeeklyPowerPointExport section={view==="overview"?undefined:view} filters={filters} currency={currency} timezone={account.data?.timezone ?? null}
+          <WeeklyPowerPointExport creatorMode={view==="live"&&liveMode==="creator"} section={view==="overview"?undefined:view} filters={filters} currency={currency} timezone={account.data?.timezone ?? null}
             account={accounts.data?.find(a => a.id === advertiserId)?.name ?? ""}
             shop={stores.data?.find(s => s.id === storeId)?.name ?? ""}
             unsaved={false} />
         </div>
+        <BulkReportExport key={view+":"+liveMode} creatorMode={view==="live"&&liveMode==="creator"} accounts={accounts.data??[]} filters={filters} section={view==="overview"?undefined:view} currentShops={stores.data??[]} unsaved={false}/>
         {accounts.isError && <StateMessage error message={errorText(accounts.error)} />}
         {accounts.isSuccess && accounts.data.length === 0 && <StateMessage message="ไม่พบบัญชีที่ได้รับอนุญาตให้ใช้ในหน้า Performance" />}
-        {advertiserId && stores.isError && <StateMessage error message={errorText(stores.error)} />}
-        {advertiserId && stores.isSuccess && stores.data.length === 0 &&
+        {(view!=="live"||liveMode==="shop")&&advertiserId && stores.isError && <StateMessage error message={errorText(stores.error)} />}
+        {(view!=="live"||liveMode==="shop")&&advertiserId && stores.isSuccess && stores.data.length === 0 &&
           <StateMessage message="TikTok ไม่คืนร้านที่ใช้ GMV Max ได้สำหรับบัญชีนี้" />}
         <p className="wb-freshness">
           ดึงข้อมูลใหม่ทุก 60 วินาทีขณะเปิดหน้านี้ · ตัวเลขอาจล่าช้าตามรอบรายงานของ TikTok
@@ -524,11 +615,12 @@ export function PerformancePage() {
           <div className="wb-overview-grid">{sources.map(source => <OverviewCard key={source.id} section={source.id} filters={filters}
             currency={currency} open={() => setView(source.id)} />)}</div>
         </section> : <>
-          {view === "live" && advertiserId && storeId && <Suspense fallback={<StateMessage message="กำลังเตรียมรายงาน LIVE รายวัน…" />}>
+          {view==="live"&&<><LiveCampaignPerformance key={liveMode} filters={filters} currency={currency} mode={liveMode} timezone={account.data?.timezone}/></>}
+          {view === "live" && liveMode==="shop" && advertiserId && storeId && <Suspense fallback={<StateMessage message="กำลังเตรียมรายงาน LIVE รายวัน…" />}>
             <LiveDailyReport filters={filters} currency={currency} timezone={account.data?.timezone ?? null}
               shop={stores.data?.find(s => s.id === storeId)?.name ?? ""} />
           </Suspense>}
-          <SectionPanel key={view} section={view} filters={filters} currency={currency} />
+          {view!=="live"&&<SectionPanel key={view} section={view} filters={filters} currency={currency} />}
           {view === "product" && isAdmin && import.meta.env.VITE_LOCAL_CREATIVE_AUTHORIZATION === "1" &&
             stores.data?.filter(shop => shop.id === storeId).map(shop =>
               <CreativeAuthorizationPanel key={`creative-auth:${viewerId}:${advertiserId}:${shop.id}`} shop={shop.name} />)}
@@ -538,10 +630,37 @@ export function PerformancePage() {
   </div>;
 }
 
-const summaryMetrics = ["gmv", "spend", "orders", "roi"] as const;
+const summaryMetrics = ["gmv","spend","orders","roi","adsSpend","impressions","clicks","conversions","ctr","cpc"] as const;
+type SummaryTrendMetric=typeof summaryMetrics[number];
+const summaryLabel=(key:SummaryTrendMetric)=>key==="spend"?"ยอดใช้จ่ายรวม":(["impressions","clicks","conversions","ctr","cpc"] as string[]).includes(key)?"Ads "+metrics[key].label:metrics[key].label;
+function summaryPrefs(key:string,defaults:SummaryTrendMetric[],max:number){
+ try{const values:unknown=JSON.parse(localStorage.getItem(key)??"null");if(Array.isArray(values)){const list=[...new Set(values.filter((item):item is SummaryTrendMetric=>(summaryMetrics as readonly string[]).includes(item)))].slice(0,max);if(list.length)return list;}}catch{}
+ return defaults;
+}
+function SummaryMetricTrend({days,selected,toggle,filters,currency}:{days?:{date:string;values:MetricValues}[];selected:SummaryTrendMetric[];toggle:(key:SummaryTrendMetric)=>void;filters:PerformanceFilters;currency:string|null}){
+ const map=new Map((days??[]).map(row=>[row.date,row.values]));
+ const rows=Array.from({length:daysIn(filters.current)},(_,i)=>{const date=shiftDate(filters.current.from,i);return {date,...Object.fromEntries(selected.map(key=>[key,map.get(date)?.[key]??null]))};});
+ const dayLabel=(d:string)=>formatDay.format(new Date(d));
+ const hasData=rows.some(row=>selected.some(k=>(row as Record<string,unknown>)[k]!==null));
+ return <section className="wb-summary-plot" aria-label="แนวโน้มสรุปทั้งบัญชี"><h3>แนวโน้มรายวัน · ทั้งบัญชี</h3><p>รวมทุกร้านที่มีสิทธิ์ · เลือกได้ 3 เมตริก · Impressions, Clicks และ Conversions จาก Ads Manager เท่านั้น</p>
+ <div className="wb-trend-picker">{summaryMetrics.map(key=>{let i=selected.indexOf(key);return <button type="button" key={key} className="wb-trend-chip" aria-pressed={i>=0} onClick={()=>toggle(key)} style={i>=0?{borderColor:spendColors[i],color:spendColors[i]}:undefined}>{i>=0?"● ":""}{summaryLabel(key)}</button>})}</div>
+ {!hasData?<StateMessage message="ยังไม่มีข้อมูลรายวันครบสำหรับเมตริกที่เลือก"/>:<div className="wb-chart" role="img" aria-label="กราฟรายวันทั้งบัญชี">
+ <ResponsiveContainer width="100%" height="100%" minWidth={0}><LineChart data={rows} margin={{top:16,right:12,left:0,bottom:5}}><CartesianGrid stroke="#e7edf8" vertical={false}/><XAxis dataKey="date" minTickGap={22} tickLine={false} axisLine={false} tick={{fill:"#60708c",fontSize:11}} tickFormatter={dayLabel}/>
+ {selected.map((key,i)=><YAxis key={key} yAxisId={key} width={62} orientation={i===0?"left":"right"} tick={{fill:spendColors[i],fontSize:10}} axisLine={{stroke:spendColors[i]}} tickFormatter={(v:number)=>metrics[key].format==="percent"?decimal.format(v)+"%":compact.format(v)}/>)}
+ <Tooltip filterNull={false} labelFormatter={v=>dayLabel(String(v))} formatter={(v,n,e)=>[display(e.dataKey as SummaryTrendMetric,typeof v==="number"?v:null,currency),n]}/>
+ {selected.map((key,i)=><Line key={key} dataKey={key} yAxisId={key} name={summaryLabel(key)} stroke={spendColors[i]} strokeWidth={2.5} connectNulls={false} dot={rows.length<=31} isAnimationActive={false}/>)}
+ </LineChart></ResponsiveContainer></div>}
+ <details className="wb-trend-table"><summary>ดูตัวเลขรายวัน</summary><table><thead><tr><th>วันที่</th>{selected.map(key=><th key={key}>{summaryLabel(key)}</th>)}</tr></thead><tbody>{rows.map(row=><tr key={row.date}><th>{dayLabel(row.date)}</th>{selected.map(key=><td key={key}>{display(key,(row as Record<string,unknown>)[key] as number|null,currency)}</td>)}</tr>)}</tbody></table></details>
+ <p className="wb-note">ขีดหมายถึงไม่มีข้อมูลที่ยืนยันได้ ไม่ใช่ศูนย์ · ผลรวมไม่แสดงหากดึงข้อมูลร้านไม่ครบ</p></section>;
+}
+
 
 
 function AccountSummary({ filters, currency }: { filters: PerformanceFilters; currency: string | null }) {
+  const [selected,setSelected]=useState<SummaryTrendMetric[]>(()=>summaryPrefs("wb:summary-trend:v1",["spend"],3));
+  const [cards,setCards]=useState<SummaryTrendMetric[]>(()=>summaryPrefs("wb:summary-cards:v1",["gmv","spend","orders","roi"],10));
+  function toggle(key:SummaryTrendMetric){const next=selected.includes(key)?selected.filter(k=>k!==key):selected.length<3?[...selected,key]:[...selected.slice(1),key];if(!next.length)return;setSelected(next);try{localStorage.setItem("wb:summary-trend:v1",JSON.stringify(next))}catch{}}
+  function toggleCard(key:SummaryTrendMetric){const next=cards.includes(key)?cards.filter(k=>k!==key):[...cards,key];if(!next.length)return;setCards(next);try{localStorage.setItem("wb:summary-cards:v1",JSON.stringify(next))}catch{}}
   const query = useQuery({
     queryKey: ["performance", "account-summary", filters.advertiserId, filters.current, filters.comparison],
     queryFn: ({ signal }) => fetchAccountSummary(filters, signal),
@@ -561,19 +680,22 @@ function AccountSummary({ filters, currency }: { filters: PerformanceFilters; cu
       : filters.advertiserId ? "กำลังรวมรายงานจากทุกร้านในบัญชี…" : "เลือกบัญชีโฆษณาเพื่อดูยอดรวม"} /> : <>
       {query.isError && <StateMessage error message={errorText(query.error)} />}
       {incomplete && <StateMessage message="TikTok ส่งข้อมูลบางแหล่งไม่ครบ ยอดที่แสดงรวมเฉพาะแหล่งที่อ่านได้ และซ่อน ROI ของช่วงที่ข้อมูลไม่ครบ" />}
+      <details className="wb-metric-picker wb-kpi-settings"><summary>Customize Metrics · สรุปทั้งบัญชี <span>{cards.length} ตัว</span></summary><div className="wb-metric-picker-body"><fieldset><legend>เลือกการ์ด</legend><div className="wb-metric-picker-options">{summaryMetrics.map(key=><label key={key}><input type="checkbox" checked={cards.includes(key)} disabled={cards.length===1&&cards.includes(key)} onChange={()=>toggleCard(key)}/>{summaryLabel(key)}</label>)}</div></fieldset></div></details>
       <div className="wb-kpi-grid wb-summary-kpis" aria-label="เปรียบเทียบตัวชี้วัดของสองช่วง">
-        {summaryMetrics.map(key => {
-          const Icon = metrics[key].icon;
-          return <article className="wb-summary-metric wb-static-kpi" key={key}>
-            <span className="wb-summary-kpi-top"><Icon size={17} aria-hidden /> {metrics[key].label}</span>
-            <strong>{display(key, result.current.totals[key], currency)}</strong>
-            <span className="wb-summary-previous">ช่วงเปรียบเทียบ {display(key, result.comparison.totals[key], currency)}</span>
-            {!incomplete && <Delta metric={key} now={result.current.totals[key]} before={result.comparison.totals[key]} />}
-          </article>;
+        {cards.map(key => {
+          const Icon=metrics[key].icon;const index=selected.indexOf(key);
+          const lookup=(period:typeof result.current)=>key==="adsSpend"?period.adsMetrics?.spend:period.totals[key]??period.adsMetrics?.[key];
+          return <button type="button" aria-pressed={index>=0} onClick={()=>toggle(key)} className="wb-summary-metric wb-selectable-kpi" key={key} style={index>=0?{borderColor:spendColors[index]}:undefined}>
+            <span className="wb-summary-kpi-top"><Icon size={17} aria-hidden /> {summaryLabel(key)}</span>
+            <strong>{display(key,lookup(result.current),currency)}</strong>
+            <span className="wb-summary-previous">ช่วงเปรียบเทียบ {display(key,lookup(result.comparison),currency)}</span>
+            {!incomplete&&<Delta metric={key} now={lookup(result.current)} before={lookup(result.comparison)}/>}
+            {index>=0&&<span className="wb-trend-selection" style={{color:spendColors[index]}}>● แสดงในกราฟ</span>}
+          </button>;
         })}
       </div>
       <div className="wb-summary-charts">
-        <SpendingTrend filters={filters} currency={currency} embedded />
+        <SummaryMetricTrend days={result.current.days} selected={selected} toggle={toggle} filters={filters} currency={currency}/>
         <SpendBreakdown sourcesData={result.current.sources} currency={currency} />
       </div>
       <div className="wb-insight-scroll">
@@ -636,9 +758,9 @@ function objectiveName(key: string) {
 
 type InsightRow = { id: string; name: string; values: MetricValues };
 
-function InsightsTable<T extends InsightRow>({ rows, columns, currency, label, detail, detailTitle }: {
+function InsightsTable<T extends InsightRow>({ rows, columns, currency, label, detail, detailTitle, detailInName=false }: {
   rows: T[]; columns: readonly Metric[]; currency: string | null; label: string;
-  detail?: (row: T) => ReactNode; detailTitle?: string;
+  detail?: (row: T) => ReactNode; detailTitle?: string; detailInName?: boolean;
 }) {
   const [limit, setLimit] = useState(12);
   const [sort,setSort]=useState<{metric:Metric;desc:boolean}>();
@@ -652,11 +774,11 @@ function InsightsTable<T extends InsightRow>({ rows, columns, currency, label, d
   return <>
     <div className="wb-insight-scroll">
       <table className="wb-insight-table" aria-label={label}>
-        <thead><tr><th>{label}</th>{detail && <th>{detailTitle}</th>}
+        <thead><tr><th>{label}</th>{detail && !detailInName && <th>{detailTitle}</th>}
           {columns.map(metric => <th key={metric} aria-sort={sort?.metric===metric?(sort.desc?"descending":"ascending"):"none"}><button type="button" onClick={()=>setSort({metric,desc:sort?.metric!==metric||!sort.desc})}>{metrics[metric].label} {sort?.metric===metric?(sort.desc?"↓":"↑"):"↕"}</button></th>)}</tr></thead>
         <tbody>{sorted.slice(0, limit).map(row => <tr key={row.id}>
-          <th scope="row" className="wb-insight-name">{row.name}</th>
-          {detail && <td>{detail(row)}</td>}
+          <th scope="row" className={detailInName?"wb-insight-name wb-creative-name":"wb-insight-name"}>{detailInName&&detail?detail(row):row.name}</th>
+          {detail && !detailInName && <td>{detail(row)}</td>}
           {columns.map(metric => <td key={metric}>{display(metric, row.values[metric], currency)}</td>)}
         </tr>)}</tbody>
       </table>
@@ -742,9 +864,16 @@ function AdsDetails({ filters, currency }: { filters: PerformanceFilters; curren
   });
   const creatives = useQuery({
     queryKey: ["performance", "ads-creatives", advertiserId, current, creativePage, shownMaterial, selectedCampaign?.id],
-    queryFn: ({ signal }) => fetchAdsCreatives(advertiserId, current, creativePage, shownMaterial, signal, selectedCampaign?.id),
+    queryFn: ({ signal }) => fetchAdsCreatives(advertiserId, current, creativePage, shownMaterial, signal, selectedCampaign?.id, "none"),
     staleTime: 45_000, refetchInterval: refreshedEvery, retry: false,
   });
+  const covers = useQuery({
+    queryKey: ["performance", "ads-creative-thumbnails", advertiserId, current, creativePage, selectedCampaign?.id],
+    queryFn: ({ signal }) => fetchAdsCreatives(advertiserId,current,creativePage,"VIDEO",signal,selectedCampaign?.id,"only"),
+    enabled: shownMaterial==="VIDEO" && !!creatives.data?.creatives.length,
+    staleTime: 5*60_000, retry: false,
+  });
+  const coversById = new Map(covers.data?.creatives.map(row=>[row.id,row])??[]);
   const selectedId = selectedCampaign?.id ?? "";
   const showAdvertised = columns.includes("videosAdvertised");
   const advertised = useQuery({
@@ -843,11 +972,14 @@ function AdsDetails({ filters, currency }: { filters: PerformanceFilters; curren
       {creatives.data ? <>
         <InsightsTable key={`${selectedCampaign?.id ?? "account"}:${shownMaterial}:${creativePage}`} rows={creatives.data.creatives.map(row=>({...row,values:withCampaignRates(row.values)}))} label="Creative"
           columns={displayedCreativeColumns} currency={currency}
-          detailTitle="วิดีโอ" detail={shownMaterial === "VIDEO" ? row => {
-            const href=selectedCampaign?row.link:row.videoId?"https://www.tiktok.com/@/video/"+row.videoId:null;
+          detailTitle="วิดีโอ" detailInName={shownMaterial==="VIDEO"} detail={shownMaterial === "VIDEO" ? row => {
+            const candidate=coversById.get(row.id);
+            const match=candidate&&(!row.videoId||!candidate.videoId||candidate.videoId===row.videoId)?candidate:undefined;
+            const cover=match?.cover??row.cover;
+            const href=match?.link??row.link??(row.videoId?"https://www.tiktok.com/@/video/"+row.videoId:null);
             return <div className="wb-creative-preview">
-              {row.cover&&<img loading="lazy" alt={"ภาพปก "+row.name} width={48} height={70} src={`data:${row.cover.mime};base64,${row.cover.base64}`}/>}
-              {selectedCampaign&&!row.cover&&<small>ยังไม่มีภาพปก</small>}
+              <CreativeStaticCover advertiserId={advertiserId} postId={row.videoId??match?.videoId} cover={cover} name={row.name} adsLoading={covers.isFetching}/>
+              <small className="wb-creative-id">{row.id}</small>
               {href?<a className="wb-video-link" target="_blank" rel="noopener noreferrer" href={href}>ดูบน TikTok <ExternalLink size={12} aria-hidden /></a>:<small>ยังไม่มีลิงก์ที่ยืนยันได้</small>}
             </div>;
           }:undefined} />

@@ -7,6 +7,8 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis } f
 import { http, request } from "@/api/client";
 import { fetchPerformanceAccount, fetchPerformanceStores, fetchPerformanceReport, type DateRange, type PerformanceReport } from "@/api/performance";
 import { useAuthStore } from "@/store/authStore";
+import type {BusinessPeriod} from "@/lib/businessOverviewRange";
+import { BusinessSpendOverview } from "@/components/report/BusinessSpendOverview";
 import "./shopInsights.css";
 
 const option = z.object({id:z.string().regex(/^\d{1,24}$/),name:z.string(),owner:z.string().nullable(),region:z.string().nullable()});
@@ -59,6 +61,7 @@ export function ShopInsightsPage(){
 function Insights(){
  const {shop:id}=useParams();
  const [mode,setMode]=useState("Shop View");
+ const [businessPeriod,setBusinessPeriod]=useState<BusinessPeriod>("month");
  const [account,setAccount]=useState("");
  const [ranges,setRanges]=useState(defaults);
  const [query,setQuery]=useState("");
@@ -79,7 +82,7 @@ function Insights(){
  const [presets,setPresets]=useState<Record<string,number[]>>({});
  const [viewName,setViewName]=useState("");
  const {current,comparison}=ranges;
- const list=useQuery({queryKey:["shop-insights-bc"],queryFn:({signal})=>request(directory,"TikTok Business Center",()=>http.get("/shop-insights/directory",{signal})),staleTime:300_000,retry:false});
+ const list=useQuery({queryKey:["shop-insights-bc"],queryFn:({signal})=>request(directory,"TikTok Business Center",()=>http.get("/shop-insights/directory",{signal})),staleTime:300_000,refetchInterval:300_000,refetchIntervalInBackground:false,retry:false});
  const accountOk=Boolean(list.data?.accounts.some(a=>a.id===account));
  const storeQuery=useQuery({queryKey:["shop-insights-stores",account],queryFn:({signal})=>fetchPerformanceStores(account,signal),enabled:accountOk,staleTime:60_000,retry:false});
  const currencyQuery=useQuery({queryKey:["shop-insights-currency",account],queryFn:({signal})=>fetchPerformanceAccount(account,signal),enabled:accountOk,staleTime:300_000,retry:false});
@@ -140,8 +143,8 @@ function Insights(){
  const report=detailQuery.data;
  const pts=report?.current.days.map(x=>({date:x.date,spend:x.values.spend,gmv:x.values.gmv}))??[];
  const dataStamp=list.data?.fetchedAt?new Date(list.data.fetchedAt).toLocaleString("th-TH",{timeZone:"Asia/Bangkok"}):"";
- if(list.isPending)return <Empty>กำลังอ่านร้านจาก TikTok Business Center…</Empty>;
- if(list.isError)return <Empty>อ่านรายการจาก TikTok Business Center ไม่สำเร็จ: {list.error.message} <button className="wsi-button" onClick={()=>void list.refetch()}>ลองใหม่</button></Empty>;
+ if(list.isPending)return <>{!id&&<BusinessSpendOverview period={businessPeriod} onPeriodChange={setBusinessPeriod} />}<Empty>กำลังอ่านร้านจาก TikTok Business Center…</Empty></>;
+ if(list.isError)return <>{!id&&<BusinessSpendOverview period={businessPeriod} onPeriodChange={setBusinessPeriod} />}<Empty>อ่านรายการจาก TikTok Business Center ไม่สำเร็จ: {list.error.message} <button className="wsi-button" onClick={()=>void list.refetch()}>ลองใหม่</button></Empty></>;
  if(id){
   if(!shop)return <Empty>ไม่พบร้านใน Business Center นี้ <Link to="/shop-insights">กลับหน้ารายชื่อ</Link></Empty>;
   return <section className="wsi-body wsi-detail">
@@ -163,6 +166,7 @@ function Insights(){
   <aside className="wsi-sidebar"><div className="wsi-side-cap"><LayoutGrid size={15}/>WORKSPACE</div>{nav.map(t=><span key={t} className={t==="CRM"?"active":""}>{t==="CRM"?<Users size={15}/>:<span className="wsi-nav-dot"/>}{t}</span>)}</aside>
   <div className="wsi-work">
    <header className="wsi-header"><div><div className="wsi-kicker">WHALEBUDDY / TIKTOK BUSINESS CENTER</div><h1><Store size={25}/>{mode==="Shop View"?"Shop Management":"Seller Management"}</h1><p>ข้อมูลจริงจาก Business Center • {d?.shops.length??0} ร้าน • {d?.accounts.length??0} บัญชีที่ MCP อ่านได้ • อัปเดต {dataStamp}</p></div><button className="wsi-button" onClick={()=>void list.refetch()} disabled={list.isFetching}>รีเฟรชรายชื่อ</button></header>
+   <BusinessSpendOverview period={businessPeriod} onPeriodChange={setBusinessPeriod} />
    <div className="wsi-panel wsi-controls"><div className="wsi-row wsi-top-row"><div className="wsi-toggle" aria-label="View type">{["Seller View","Shop View"].map(x=><button key={x} className={mode===x?"on":""} onClick={()=>{setMode(x);setPopup("")}}>{x}</button>)}</div>
     <div className="wsi-mini-actions"><button className="wsi-button" onClick={()=>show("guide")}>User Manual</button><button className="wsi-button" onClick={()=>show("manage")}>Manage</button></div></div>
     {popup==="guide"&&<div className="wsi-inline">คอลัมน์ Total GMV, Affiliate, คะแนนร้านหรือข้อมูลที่ MCP ไม่คืนจะแสดง “—” ไม่ใช้ยอดโฆษณาแทน GMV ทั้งร้าน</div>}
