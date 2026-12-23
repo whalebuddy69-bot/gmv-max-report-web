@@ -1,0 +1,20 @@
+diff --git a/src/routes/shopInsights.route.ts b/src/routes/shopInsights.route.ts
+--- a/src/routes/shopInsights.route.ts
++++ b/src/routes/shopInsights.route.ts
+@@ -57,2 +57,2 @@
+-   const names=new Map(bcAccounts.map(a=>[a.id,a.name]));
+-   return {...report,accountRows:report.accountRows.map(a=>({...a,name:names.get(a.id)??a.id})),businessAccountCount:bcAccounts.length,range};
++   const rows=new Map(report.accountRows.map(a=>[a.id,a]));
++   return {...report,accountRows:bcAccounts.map(a=>({...rows.get(a.id)??{id:a.id,status:null,currency:null,spend:null,basicSpend:null,gmvSpend:null,complete:false,reason:"unauthorized"},name:a.name})),businessAccountCount:bcAccounts.length,range};
+diff --git a/src/services/performance.service.ts b/src/services/performance.service.ts
+--- a/src/services/performance.service.ts
++++ b/src/services/performance.service.ts
+@@ -1279 +1279 @@
+- const accountRows:{id:string;status:string|null;currency:string|null;spend:number|null;gmvSpend:number|null;complete:boolean}[]=[];
++ const accountRows:{id:string;status:string|null;currency:string|null;spend:number|null;basicSpend:number|null;gmvSpend:number|null;complete:boolean;reason:"missingCurrency"|"requestError"|"noRows"|null}[]=[];
+@@ -1285 +1285 @@
+- async function worker(){for(;;){const id=ids[next++];if(!id)return;const currency=info.get(id)?.currency;if(!currency){gaps.missingCurrency++;accountRows.push({id,status:info.get(id)?.status??null,currency:null,spend:null,gmvSpend:null,complete:false});continue;}
++ async function worker(){for(;;){const id=ids[next++];if(!id)return;const currency=info.get(id)?.currency;if(!currency){gaps.missingCurrency++;accountRows.push({id,status:info.get(id)?.status??null,currency:null,spend:null,basicSpend:null,gmvSpend:null,complete:false,reason:"missingCurrency"});continue;}
+@@ -1291 +1291 @@
+-  accountRows.push({id,status:info.get(id)?.status??null,currency,spend:basic===null&&gmv===null?null:(basic??0)+(gmv??0),gmvSpend:gmv,complete:!failed&&(basic!==null||gmv!==null)});
++  accountRows.push({id,status:info.get(id)?.status??null,currency,spend:basic===null&&gmv===null?null:(basic??0)+(gmv??0),basicSpend:basic,gmvSpend:gmv,complete:!failed&&(basic!==null||gmv!==null),reason:failed?"requestError":basic===null&&gmv===null?"noRows":null});

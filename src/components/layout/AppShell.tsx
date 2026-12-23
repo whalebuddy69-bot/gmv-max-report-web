@@ -4,13 +4,15 @@ import logo from "@/assets/whalebuddy-logo.png";
 import { useAuthStore } from "@/store/authStore";
 import { UserMenu } from "./UserMenu";
 import { cn } from "@/lib/utils";
+import {useCustomerActivity,useCustomerFocus} from "@/hooks/useCustomerActivity";
+import {focusedInactiveCount} from "@/lib/customerActivity";
 
 const NAV_ITEMS = [
   { to: "/performance", label: "TikTok", icon: Activity, end: false },
   { to: "/organic-content", label: "Organic Content", icon: LayoutDashboard, end: false },
   { to: "/meta", label: "Meta", icon: ChartNoAxesCombined, end: false },
   { to: "/billing", label: "Billing", icon: CreditCard, end: false },
-  { to: "/customers", label: "Customers", icon: Users, end: false },
+  { to: "/customers", label: "Ad Active", icon: Users, end: false },
   ...(import.meta.env.VITE_WB_MAC_SHOP_INSIGHTS === "1"
     ? ([{ to: "/shop-insights", label: "Shop Insights", icon: Store, end: false }] as const)
     : []),
@@ -21,7 +23,11 @@ const NAV_ITEMS = [
 ] as const;
 
 export function AppShell() {
-  const isAdmin = useAuthStore(state => state.user?.role === "admin");
+  const user=useAuthStore(state=>state.user);
+  const isAdmin=user?.role==="admin";
+  const {focused}=useCustomerFocus(isAdmin?user.id:undefined);
+  const {q:activity}=useCustomerActivity(isAdmin?user.id:undefined,isAdmin&&focused.length>0);
+  const alerts=activity.data&&!activity.isError?focusedInactiveCount(activity.data.accountRows,focused):0;
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-white px-3 py-2.5 sm:flex-nowrap sm:px-5">
@@ -46,6 +52,7 @@ export function AppShell() {
             >
               <item.icon className="h-4 w-4" aria-hidden />
               {item.label}
+              {item.to==="/customers"&&alerts>0&&<span className="inline-flex min-w-5 h-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-bold text-white" aria-label={`${alerts} บัญชี Focus Inactive วันนี้`} title={`${alerts} บัญชี Focus Inactive วันนี้`}>{alerts}</span>}
             </NavLink>
           ))}
         </nav>

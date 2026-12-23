@@ -9,6 +9,7 @@ import { useAuthStore } from "@/store/authStore";
 import { CustomerPortfolioOverview } from "@/components/customers/CustomerPortfolioOverview";
 import { MonthlyTargets } from "@/components/customers/MonthlyTargets";
 import "./customers.css";
+import { CustomerActivityMonitor } from "@/components/customers/CustomerActivityMonitor";
 
 const DAY = 86_400_000, PAGE = 12, THB_PER_USD = 33;
 const platforms = [{id:"tiktok",name:"TikTok"},{id:"facebook",name:"Facebook"},
@@ -167,7 +168,7 @@ function CustomerTableRow({ item, range, rank }: { item: Ranked; range: DateRang
     </td></tr>}
   </>;
 }
-export function CustomersPage() {
+function CustomersPortfolioPage({onMonitor}:{onMonitor:()=>void}) {
   const admin = useAuthStore(s => s.user?.role === "admin");
   const [searchParams, setSearchParams] = useSearchParams();
   const initial = () => {
@@ -233,7 +234,7 @@ export function CustomersPage() {
   return <section className="wb-customers">
     <div className="wb-customer-hero"><div><span><Users size={18} aria-hidden/> CLIENT PORTFOLIO</span><h1>Customers</h1>
       <p>ภาพรวมพอร์ตลูกค้า ค่าโฆษณา และผลงานตามช่วงวันที่เลือก</p></div>
-      <Link to="/performance" className="wb-customer-back">← Performance</Link></div>
+      <button type="button" className="wb-customer-back" onClick={onMonitor}>← Active Monitor</button></div>
     <div className="wb-customer-card wb-portfolio-platforms">
       <div><Layers3 size={17} aria-hidden/> <strong>Client Port</strong><small>เลือกแพลตฟอร์มเพื่อดูพอร์ต</small></div>
       <div className="wb-customer-tabs" aria-label="แพลตฟอร์มลูกค้า">{platforms.map(p=><button key={p.id} type="button" aria-pressed={platform===p.id} onClick={()=>choosePlatform(p.id)}>{p.name}</button>)}</div>
@@ -285,4 +286,11 @@ export function CustomersPage() {
     </div>
     </>}
   </section>;
+}
+
+export function CustomersPage(){
+ const user=useAuthStore(s=>s.user);
+ const [view,setView]=useState<"monitor"|"portfolio">("monitor");
+ if(user?.role!=="admin")return <section className="wb-customers"><p role="status">เฉพาะผู้ดูแลระบบเท่านั้นที่เข้าหน้านี้ได้</p></section>;
+ return view==="monitor"?<CustomerActivityMonitor key={user.id} userId={user.id} onPortfolio={()=>setView("portfolio")}/>:<CustomersPortfolioPage onMonitor={()=>setView("monitor")}/>;
 }
