@@ -1,0 +1,89 @@
+diff --git a/src/routes/shopInsights.route.ts b/src/routes/shopInsights.route.ts
+--- a/src/routes/shopInsights.route.ts
++++ b/src/routes/shopInsights.route.ts
+@@ -6,0 +7 @@
++import {readBindingSnapshot,bindingGroups} from "../services/shopInsightsBinding";
+@@ -66,0 +68,29 @@
++const bindingCache=new Map<string,{until:number;data:unknown}>();
++shopInsightsRouter.get("/binding-dates",(_req,res,next)=>{
++ try{const snapshot=readBindingSnapshot();res.json({source:snapshot?.source??null,checkedAt:snapshot?.checkedAt??null,historyFrom:snapshot?.historyFrom??null,historyTo:snapshot?.historyTo??null,accounts:snapshot?.accounts??[]});}catch(e){next(e)}
++});
++shopInsightsRouter.get("/binding-spend",async(req,res,next)=>{
++ try{
++  const parsed=z.object({from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),ids:z.string().max(3000).regex(/^\d{1,24}(,\d{1,24})*$/)}).parse(req.query);
++  const range={from:parsed.from,to:parsed.to},days=(Date.parse(range.to)-Date.parse(range.from))/86400000+1;
++  if(!Number.isFinite(days)||days<1||days>93||new Date(range.from).toISOString().slice(0,10)!==range.from||new Date(range.to).toISOString().slice(0,10)!==range.to)throw new ValidationError("ช่วงวันที่ไม่ถูกต้อง");
++  const ids=[...new Set(parsed.ids.split(","))].sort();if(ids.length>100)throw new ValidationError("เลือกบัญชีไม่เกิน 100 บัญชีต่อคำขอ");
++  const snapshot=readBindingSnapshot(),client=performanceClient(undefined,180000);
++  // Recheck current directory/authorization even on a cache hit. A revoked account cannot receive an old cached result.
++  const [bcAccounts,permitted]=await Promise.all([assets(client,"ADVERTISER"),performanceAccounts(client)]);
++  const bcIds=new Set(bcAccounts.map(a=>a.id)),allowed=new Set(permitted.map(a=>a.id).filter(id=>bcIds.has(id)));
++  const groups=bindingGroups(ids,allowed,snapshot,range);
++  const key=JSON.stringify({range,groups:[...groups],checkedAt:snapshot?.checkedAt}),old=bindingCache.get(key);
++  if(req.query.fresh!=="1"&&old&&old.until>Date.now()){res.json(old.data);return;}
++  const data=await sharedPerformanceRequest("shop-binding-spend:"+key,async()=>{
++   const rows:Array<Awaited<ReturnType<typeof businessAccountSpend>>["accountRows"][number]&{effectiveFrom:string}>=[];
++   // Only clipped, approved live accounts; advertiser BASIC + TT_SHOP (same fallback as normal overview).
++   // Sequential groups, existing per-group concurrency limited to three. No repeated BC-wide report scans.
++   for(const [effectiveFrom,group] of groups){const d=await businessAccountSpend(client,group,{from:effectiveFrom,to:range.to});
++    for(const row of d.accountRows)rows.push({...row,effectiveFrom});}
++   return {range,checkedAt:snapshot?.checkedAt??null,rows,fetchedAt:new Date().toISOString()};
++  });
++  if(bindingCache.size>=15)bindingCache.delete(bindingCache.keys().next().value!);
++  bindingCache.set(key,{until:Date.now()+300000,data});res.json(data);
++ }catch(e){next(e)}
++});
+diff --git a/src/services/shopInsightsBinding.ts b/src/services/shopInsightsBinding.ts
+new file mode 100644
+--- /dev/null
++++ b/src/services/shopInsightsBinding.ts
+@@ -0,0 +1,23 @@
++import fs from "node:fs";
++import path from "node:path";
++import {z} from "zod";
++import {AppError} from "../utils/errors";
++const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s);
++const spec=z.object({source:z.literal("TikTok Business Center Activity Log"),checkedAt:z.string().datetime(),historyFrom:date,historyTo:date,
++ accounts:z.array(z.object({id:z.string().regex(/^\d{1,24}$/),approvedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:00$/).refine(s=>Number.isFinite(Date.parse(s))&&date.safeParse(s.slice(0,10)).success)}))});
++export type BindingSnapshot=z.infer<typeof spec>;
++export function readBindingSnapshot():BindingSnapshot|undefined{
++ try{const s=spec.parse(JSON.parse(fs.readFileSync(path.resolve(__dirname,"../..","local-bc-binding-dates.json"),"utf8")));
++ if(new Set(s.accounts.map(a=>a.id)).size!==s.accounts.length||s.historyFrom>s.historyTo||s.accounts.some(a=>a.approvedAt.slice(0,10)<s.historyFrom||a.approvedAt.slice(0,10)>s.historyTo))throw Error("Invalid snapshot");
++ return s;}catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return undefined;throw new AppError("ข้อมูล Binding ที่ตรวจไว้ไม่ถูกต้อง","LOCAL_BC_BINDING_UNAVAILABLE",503);}
++}
++export function effectiveBindingRange(range:{from:string;to:string},approvedAt:string|undefined){
++ if(!approvedAt)return null;const bound=approvedAt.slice(0,10);
++ return bound>range.to?null:{from:bound>range.from?bound:range.from,to:range.to};
++}
++export function bindingGroups(ids:string[],allowed:Set<string>,snapshot:BindingSnapshot|undefined,range:{from:string;to:string}){
++ const dates=new Map(snapshot?.accounts.map(a=>[a.id,a.approvedAt])??[]),groups=new Map<string,string[]>();
++ for(const id of new Set(ids)){if(!allowed.has(id))continue;const clipped=effectiveBindingRange(range,dates.get(id));if(!clipped||clipped.from===range.from)continue;
++ groups.set(clipped.from,[...(groups.get(clipped.from)??[]),id]);}
++ return groups;
++}
+diff --git a/src/services/shopInsightsBinding.test.ts b/src/services/shopInsightsBinding.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/services/shopInsightsBinding.test.ts
+@@ -0,0 +1,21 @@
++import {describe,it,expect} from "vitest";
++import {bindingGroups,effectiveBindingRange,type BindingSnapshot} from "./shopInsightsBinding";
++const range={from:"2026-12-01",to:"2026-12-20"};
++const snapshot:BindingSnapshot={source:"TikTok Business Center Activity Log",checkedAt:"2026-12-23T10:00:00Z",historyFrom:"2026-11-01",historyTo:"2026-12-23",accounts:[
++{id:"1",approvedAt:"2026-11-20T12:00:00+07:00"},{id:"2",approvedAt:"2026-12-17T12:00:00+07:00"},{id:"3",approvedAt:"2026-12-17T13:00:00+07:00"},{id:"4",approvedAt:"2026-12-21T10:00:00+07:00"},{id:"5",approvedAt:"2026-12-18T12:00:00+07:00"}]};
++describe("current BC binding cutoff",()=>{
++it("uses max selected start/actual approval date, includes approval day, excludes unknown or later approval",()=>{
++expect(effectiveBindingRange(range,snapshot.accounts[0]!.approvedAt)).toEqual(range);
++expect(effectiveBindingRange(range,snapshot.accounts[1]!.approvedAt)).toEqual({from:"2026-12-17",to:"2026-12-20"});
++expect(effectiveBindingRange(range,snapshot.accounts[3]!.approvedAt)).toBeNull();
++expect(effectiveBindingRange(range,undefined)).toBeNull();
++});
++it("groups only distinct selected authorized clipped IDs; no pre-range, unknown, future or unauthorized requests",()=>{
++expect([...bindingGroups(["1","2","2","3","4","5","6"],new Set(["1","2","3","4","6"]),snapshot,range)]).toEqual([["2026-12-17",["2","3"]]]);
++expect([...bindingGroups(["2"],new Set(["2"]),undefined,range)]).toEqual([]);
++ // Permitted IDs contribute to the group-based cache key. A previously cached result cannot match after revocation.
++ const oldKey=JSON.stringify([...bindingGroups(["2","3"],new Set(["2","3"]),snapshot,range)]);
++ const revoked=JSON.stringify([...bindingGroups(["2","3"],new Set(["3"]),snapshot,range)]);
++ expect(revoked).not.toBe(oldKey);expect(JSON.parse(revoked)).toEqual([["2026-12-17",["3"]]]);
++});
++});
