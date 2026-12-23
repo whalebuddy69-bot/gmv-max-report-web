@@ -1,8 +1,9 @@
 import {useEffect,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
-import {http,request} from "@/api/client";
-import {bangkokToday} from "@/lib/customerActivity";
+import {ApiError,http,request} from "@/api/client";
+import {customerActivityQueryKey,isCustomerActivityRange} from "@/lib/customerActivity";
+import {useBangkokToday} from "@/lib/bangkokClock";
 const row=z.object({id:z.string(),name:z.string(),spend:z.number().nullable(),basicSpend:z.number().nullable().optional(),gmvSpend:z.number().nullable().optional(),currency:z.string().nullable(),complete:z.boolean(),reason:z.string().nullable().optional()});
 const schema=z.object({accountRows:z.array(row),businessAccountCount:z.number(),fetchedAt:z.string(),range:z.object({from:z.string(),to:z.string()})});
 export type ActivityAccount=z.infer<typeof row>;
@@ -17,8 +18,11 @@ export function useCustomerFocus(userId:number|undefined){
  return {focused,setFocused};
 }
 export function useCustomerActivity(userId:number|undefined,enabled:boolean){
- const [today,setToday]=useState(bangkokToday);
- useEffect(()=>{const t=window.setInterval(()=>setToday(bangkokToday()),60_000);return()=>window.clearInterval(t);},[]);
- const q=useQuery({queryKey:["customer-activity-live",userId,today],queryFn:({signal})=>request(schema,"Today's Ad Spending",()=>http.get("/shop-insights/business-overview",{signal,timeout:180000,params:{from:today,to:today,fresh:"1"}})),enabled:userId!=null&&enabled,staleTime:300000,refetchInterval:enabled?300000:false,refetchIntervalInBackground:false,retry:false});
+ const today=useBangkokToday();
+ const q=useQuery({queryKey:customerActivityQueryKey(userId,today),queryFn:async({signal})=>{
+  const data=await request(schema,"Today's Ad Spending",()=>http.get("/shop-insights/business-overview",{signal,timeout:180000,params:{from:today,to:today,fresh:"1"}}));
+  if(!isCustomerActivityRange(data.range,today))throw new ApiError("ช่วงวันที่รายงานไม่ตรงกับวันนี้",{code:"REPORT_DATE_MISMATCH"});
+  return data;
+ },placeholderData:undefined,enabled:userId!=null&&enabled,staleTime:300000,refetchInterval:enabled?300000:false,refetchIntervalInBackground:false,retry:false});
  return {today,q};
 }
