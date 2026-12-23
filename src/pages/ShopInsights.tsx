@@ -7,7 +7,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis } f
 import { http, request } from "@/api/client";
 import { fetchPerformanceAccount, fetchPerformanceStores, fetchPerformanceReport, type DateRange, type PerformanceReport } from "@/api/performance";
 import { useAuthStore } from "@/store/authStore";
-import type {BusinessPeriod} from "@/lib/businessOverviewRange";
+import {currentBusinessQuarter,type BusinessPeriod} from "@/lib/businessOverviewRange";
 import { BusinessSpendOverview } from "@/components/report/BusinessSpendOverview";
 import "./shopInsights.css";
 
@@ -56,12 +56,17 @@ function Empty({children}:{children:React.ReactNode}){return <div className="wsi
 type Reports=Partial<Record<Scope,PerformanceReport>>;
 export function ShopInsightsPage(){
  const admin=useAuthStore(s=>s.user?.role==="admin");
- return <div className="wsi">{admin?<Insights/>:<Empty>หน้านี้เปิดสำหรับผู้ดูแลระบบเท่านั้น</Empty>}</div>;
+ const {shop}=useParams();
+ return <div className="wsi">{admin?(shop?<Insights/>:<BusinessAccountsHome/>):<Empty>หน้านี้เปิดสำหรับผู้ดูแลระบบเท่านั้น</Empty>}</div>;
+}
+function BusinessAccountsHome(){
+ const [period,setPeriod]=useState<BusinessPeriod>(()=>currentBusinessQuarter());
+ return <section className="wsi-body wsi-detail"><header className="wsi-header"><div><div className="wsi-kicker">WHALEBUDDY / TIKTOK BUSINESS CENTER</div><h1><Users size={25}/>Ad Account Management</h1><p>บัญชีโฆษณาที่อยู่ภายใต้ WhaleBuddy Business Center · ข้อมูลจริงจาก TikTok</p></div></header><BusinessSpendOverview period={period} onPeriodChange={setPeriod} showAllAccounts/></section>;
 }
 function Insights(){
  const {shop:id}=useParams();
  const [mode,setMode]=useState("Shop View");
- const [businessPeriod,setBusinessPeriod]=useState<BusinessPeriod>("month");
+ const [businessPeriod,setBusinessPeriod]=useState<BusinessPeriod>(()=>currentBusinessQuarter());
  const [account,setAccount]=useState("");
  const [ranges,setRanges]=useState(defaults);
  const [query,setQuery]=useState("");

@@ -5,6 +5,9 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Keep development dependency artifacts separate for each checkout, even when node_modules is shared.
+  cacheDir: path.resolve(__dirname, ".vite-cache"),
+  optimizeDeps: { include: ["jszip", "pptxgenjs", "xlsx"] },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
   },

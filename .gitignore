@@ -11,3 +11,5 @@ dist
 .vscode
 .DS_Store
 *.log
+
+.vite-cache/

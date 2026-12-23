@@ -1,0 +1,143 @@
+diff --git a/src/routes/shopInsights.route.ts b/src/routes/shopInsights.route.ts
+--- a/src/routes/shopInsights.route.ts
++++ b/src/routes/shopInsights.route.ts
+@@ -5 +5 @@
+-import { businessAccountSpend, performanceAccounts, performanceClient, sharedPerformanceRequest } from "../services/performance.service";
++import { businessAccountRevenue, businessAccountSpend, performanceAccounts, performanceClient, sharedPerformanceRequest } from "../services/performance.service";
+@@ -52 +52 @@
+-  if(old&&old.until>Date.now()){res.json(old.data);return;}
++  if(req.query.fresh!=="1"&&old&&old.until>Date.now()){res.json(old.data);return;}
+@@ -56,2 +56,3 @@
+-   const report=await businessAccountSpend(client,bcAccounts.filter(a=>allowed.has(a.id)).map(a=>a.id),range);
+-   return {...report,businessAccountCount:bcAccounts.length,range};
++   const report=await businessAccountSpend(client,bcAccounts.filter(a=>allowed.has(a.id)).map(a=>a.id),range,bc);
++   const names=new Map(bcAccounts.map(a=>[a.id,a.name]));
++   return {...report,accountRows:report.accountRows.map(a=>({...a,name:names.get(a.id)??a.id})),businessAccountCount:bcAccounts.length,range};
+@@ -62,0 +64,11 @@
++
++const revenueCache=new Map<string,{until:number;data:unknown}>();
++shopInsightsRouter.get("/account-revenue",async(req,res,next)=>{
++ try{const v=z.object({advertiserId:z.string().regex(/^\d{1,24}$/),from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),expectedGmvSpend:z.union([z.coerce.number().nonnegative(),z.literal("unknown")]).optional()}).parse(req.query);
++ const range={from:v.from,to:v.to},days=(Date.parse(v.to)-Date.parse(v.from))/86400000+1;
++ if(!Number.isFinite(days)||days<1||days>93||new Date(v.from).toISOString().slice(0,10)!==v.from||new Date(v.to).toISOString().slice(0,10)!==v.to)throw new ValidationError("ช่วงวันที่ไม่ถูกต้อง");
++ const client=performanceClient(v.advertiserId,110000),key=JSON.stringify(v),old=revenueCache.get(key);if(req.query.fresh!=="1"&&old&&old.until>Date.now()){res.json(old.data);return;}
++ const d=await sharedPerformanceRequest("business-revenue:"+key,()=>businessAccountRevenue(client,v.advertiserId,range,typeof v.expectedGmvSpend==="number"?v.expectedGmvSpend:null));
++ if(revenueCache.size>=600)revenueCache.delete(revenueCache.keys().next().value!);revenueCache.set(key,{until:Date.now()+300000,data:d});res.json(d);
++ }catch(e){next(e)}
++});
+diff --git a/src/services/performance.service.ts b/src/services/performance.service.ts
+--- a/src/services/performance.service.ts
++++ b/src/services/performance.service.ts
+@@ -0,0 +1 @@
++import { enrichCreatorIdentityNames } from "./creatorIdentityDirectory.service";
+@@ -1238,0 +1240 @@
++  if(mode==="creator") await enrichCreatorIdentityNames(scope.advertiserId,campaigns);
+@@ -1271,15 +1273,11 @@
+-export async function businessAccountSpend(client:TikTokMcp, advertiserIds:string[],range:DateRange) {
+- const ids=[...new Set(advertiserIds)];
+- const info=new Map<string,{status:string;currency:string|null}>();
+- for(let n=0;n<ids.length;n+=20){
+-  const batch=ids.slice(n,n+20);
+-  try{
+-   const result=await client.call("advertiser_info_get",{advertiser_ids:batch,fields:["advertiser_id","status","currency"]});
+-   for(const r of records(result,"list")){
+-    const id=identifier(r.advertiser_id),currency=label(r.currency);
+-    if(batch.includes(id))info.set(id,{status:label(r.status),currency:/^[A-Z]{3}$/.test(currency)?currency:null});
+-   }
+-  }catch{}
+- }
+- const known=new Set(["STATUS_ENABLE","STATUS_DISABLE","STATUS_PENDING_CONFIRM","STATUS_PENDING_VERIFIED","STATUS_CONFIRM_FAIL","STATUS_CONFIRM_FAIL_END","STATUS_PENDING_CONFIRM_MODIFY"]);
+- let active=0,statusChecked=0,spendChecked=0,next=0;const sums:Record<string,number>={};const gaps={noRows:0,missingCurrency:0,invalidReport:0,requestError:0};
++export async function businessAccountSpend(client:TikTokMcp, advertiserIds:string[],range:DateRange,bcId?:string) {
++ const ids=[...new Set(advertiserIds)],info=new Map<string,{status:string;currency:string|null}>();
++ for(let n=0;n<ids.length;n+=20){const batch=ids.slice(n,n+20);try{const result=await client.call("advertiser_info_get",{advertiser_ids:batch,fields:["advertiser_id","status","currency"]});for(const r of records(result,"list")){const id=identifier(r.advertiser_id),currency=label(r.currency);if(batch.includes(id))info.set(id,{status:label(r.status),currency:/^[A-Z]{3}$/.test(currency)?currency:null});}}catch{}}
++ const known=new Set(["STATUS_ENABLE","STATUS_DISABLE","STATUS_PENDING_CONFIRM","STATUS_PENDING_VERIFIED","STATUS_CONFIRM_FAIL","STATUS_CONFIRM_FAIL_END","STATUS_CONFIRM_FAIL_END"]);
++ let active=0,statusChecked=0,spendChecked=0,next=0;
++ const sums:Record<string,number>={},basicSums:Record<string,number>={},gmvSums:Record<string,number>={};
++ const accountRows:{id:string;status:string|null;currency:string|null;spend:number|null;gmvSpend:number|null;complete:boolean}[]=[];
++ const gaps={noRows:0,missingCurrency:0,invalidReport:0,requestError:0};const sources={basicRows:0,gmvRows:0,basicNoRows:0,gmvNoRows:0,basicErrors:0,gmvErrors:0};
++ const lookup=new Map<string,number>();let bcOK=false;
++ if(bcId)try{const list=await allPages(client,"report_integrated_get",{bc_id:bcId,...rangeParams(range),report_type:"BC",dimensions:["advertiser_id"],metrics:["spend"]});for(const row of list){const id=identifier(row.dimensions.advertiser_id),spend=number(row.metrics.spend);if(!id||spend===null||lookup.has(id))throw upstreamShape();lookup.set(id,spend);}bcOK=true;}catch{lookup.clear();}
++ const fetchSpend=async(id:string,type:"BASIC"|"TT_SHOP")=>{const list=await allPages(client,"report_integrated_get",{advertiser_id:id,...rangeParams(range),report_type:type,service_type:"AUCTION",data_level:"AUCTION_ADVERTISER",dimensions:["advertiser_id"],metrics:["spend"]});if(!list.length)return null;if(list.length!==1||identifier(list[0]?.dimensions.advertiser_id)!==id)throw upstreamShape();const v=number(list[0]?.metrics.spend);if(v===null)throw upstreamShape();return v;};
+@@ -1287,8 +1285,8 @@
+- async function worker(){for(;;){const id=ids[next++];if(!id)return;const currency=info.get(id)?.currency;if(!currency){gaps.missingCurrency++;continue;}
+-  try{
+-   const result=await allPages(client,"report_integrated_get",{advertiser_id:id,...rangeParams(range),report_type:"BASIC",service_type:"AUCTION",data_level:"AUCTION_ADVERTISER",dimensions:["advertiser_id"],metrics:["spend"]});
+-   if(result.length===0){gaps.noRows++;continue;}
+-   if(result.length!==1||identifier(result[0]?.dimensions.advertiser_id)!==id){gaps.invalidReport++;continue;}
+-   const spend=number(result[0]?.metrics.spend);if(spend===null){gaps.invalidReport++;continue;}
+-   sums[currency]=(sums[currency]??0)+spend;spendChecked++;
+-  }catch{gaps.requestError++;}
++ async function worker(){for(;;){const id=ids[next++];if(!id)return;const currency=info.get(id)?.currency;if(!currency){gaps.missingCurrency++;accountRows.push({id,status:info.get(id)?.status??null,currency:null,spend:null,gmvSpend:null,complete:false});continue;}
++  let basic:number|null=null,gmv:number|null=null,failed=false;
++  try{basic=bcOK&&lookup.has(id)?lookup.get(id)!:await fetchSpend(id,"BASIC");if(basic===null)sources.basicNoRows++;else sources.basicRows++;}catch{sources.basicErrors++;failed=true;}
++  try{gmv=await fetchSpend(id,"TT_SHOP");if(gmv===null)sources.gmvNoRows++;else sources.gmvRows++;}catch{sources.gmvErrors++;failed=true;}
++  if(basic!==null){basicSums[currency]=(basicSums[currency]??0)+basic;sums[currency]=(sums[currency]??0)+basic;}
++  if(gmv!==null){gmvSums[currency]=(gmvSums[currency]??0)+gmv;sums[currency]=(sums[currency]??0)+gmv;}
++  accountRows.push({id,status:info.get(id)?.status??null,currency,spend:basic===null&&gmv===null?null:(basic??0)+(gmv??0),gmvSpend:gmv,complete:!failed&&(basic!==null||gmv!==null)});
++  if(failed)gaps.requestError++;else if(basic===null&&gmv===null)gaps.noRows++;else spendChecked++;
+@@ -1297,2 +1295,27 @@
+- return {active,statusChecked,spendChecked,gaps,authorized:ids.length,spend:Object.entries(sums).sort(([a],[b])=>a.localeCompare(b)).map(([currency,total])=>({currency,total})),fetchedAt:new Date().toISOString()};
+-}
++ const totals=(x:Record<string,number>)=>Object.entries(x).sort(([a],[b])=>a.localeCompare(b)).map(([currency,total])=>({currency,total}));
++ return {active,statusChecked,spendChecked,gaps,sources,accountRows,authorized:ids.length,spend:totals(sums),basicSpend:totals(basicSums),gmvSpend:totals(gmvSums),fetchedAt:new Date().toISOString()};
++}
++
++// Shopping purchase value (BASIC) and GMV Max Gross Revenue are different report scopes.
++// Never infer a shop from the advertiser name; verify the returned advertiser ID or campaign IDs.
++export async function businessAccountRevenue(client:TikTokMcp,advertiserId:string,range:DateRange,expectedGmvSpend:number|null){
++ let adsRevenue:number|null=null,gmvRevenue:number|null=null,gmvCost:number|null=null,adsOK=false,gmvOK=true;
++ const retry=async<T>(load:()=>Promise<T>):Promise<T>=>{try{return await load();}catch(e){if(e instanceof AppError&&["TIKTOK_MCP_THROTTLED","TIKTOK_MCP_TEMPORARY","TIKTOK_MCP_ERROR"].includes(e.code))return load();throw e;}};
++ try{const r=await retry(()=>allPages(client,"report_integrated_get",{advertiser_id:advertiserId,...rangeParams(range),report_type:"BASIC",service_type:"AUCTION",data_level:"AUCTION_ADVERTISER",dimensions:["advertiser_id"],metrics:["total_onsite_shopping_value"]}));if(r.length===1&&identifier(r[0]?.dimensions.advertiser_id)===advertiserId){adsRevenue=number(r[0]?.metrics.total_onsite_shopping_value);adsOK=adsRevenue!==null;}else if(!r.length){adsOK=true;}}catch{/* No estimate. */}
++ try{
++  const directory=await retry(()=>client.call("gmv_max_store_list_get",{advertiser_id:advertiserId}));const storeRows=records(directory,"store_list");
++  const allScopes=[...new Set(storeRows.map(x=>identifier(x.store_id)).filter(id=>id&&id!=="0"))];
++  const primary=[...new Set(storeRows.filter(x=>x.is_gmv_max_available===true||identifier(asObject(x.exclusive_authorized_advertiser_info).advertiser_id)===advertiserId).map(x=>identifier(x.store_id)).filter(id=>id&&id!=="0"))];
++  const unique=new Map<string,[number,number]>(),ambiguous=new Set<string>();
++  const read=async(storeId:string,creator:boolean)=>{try{const metric=creator?"all_shops_gross_revenue":"gross_revenue";const rows=await retry(()=>allPages(client,"gmv_max_report_get",{...gmvParams({advertiserId,storeId},range),dimensions:["campaign_id"],metrics:["cost",metric],filtering:{gmv_max_promotion_types:creator?["LIVE"]:["LIVE","PRODUCT"],campaign_statuses:["STATUS_ALL"]}}));for(const row of rows){const id=identifier(row.dimensions.campaign_id),a=number(row.metrics.cost),b=number(row.metrics[metric]);if(!id||a===null||b===null){gmvOK=false;continue;}if(ambiguous.has(id))continue;const prior=unique.get(id);if(prior&&(prior[0]!==a||prior[1]!==b)){unique.delete(id);ambiguous.add(id);gmvOK=false;}else unique.set(id,[a,b]);}}catch{gmvOK=false;}};
++  await read("0",true);for(const id of primary)await read(id,false);
++  const spend=()=>[...unique.values()].reduce((n,x)=>n+x[0],0);
++  const tolerance=expectedGmvSpend===null?0:Math.max(25,expectedGmvSpend*0.005);
++  // Only expand to authorized historical shop scopes when the independently reported Spend signals missing coverage.
++  if(expectedGmvSpend!==null&&spend()+tolerance<expectedGmvSpend){for(const id of allScopes.filter(id=>!primary.includes(id)))await read(id,false);}
++  if(unique.size){gmvCost=spend();gmvRevenue=[...unique.values()].reduce((n,x)=>n+x[1],0);}
++  if(expectedGmvSpend===null){if(gmvCost!==null&&gmvCost>0)gmvOK=false;}else if(Math.abs((gmvCost??0)-expectedGmvSpend)>tolerance)gmvOK=false;
++ }catch{gmvOK=false;}
++ const total=adsRevenue===null&&gmvRevenue===null?null:(adsRevenue??0)+(gmvRevenue??0);
++ return {id:advertiserId,adsRevenue,gmvRevenue,total,complete:adsOK&&gmvOK,gmvCost};
++}
+diff --git a/src/services/creatorIdentityDirectory.service.ts b/src/services/creatorIdentityDirectory.service.ts
+new file mode 100644
+--- /dev/null
++++ b/src/services/creatorIdentityDirectory.service.ts
+@@ -0,0 +1,17 @@
++import { AppDataSource } from '../db/dataSource';
++type Entry = { settings:{identityId:string|null;accountName:string|null} };
++const usableId=(id:string|null)=>id&&/^[A-Za-z0-9_-]{6,100}$/.test(id)&&!/^0+$/.test(id)?id:null;
++export const creatorDisplayName=(name:string|null|undefined)=>{const n=name?.trim();return n&&n.length<=200&&!/^\d+$/.test(n)&&!/^[-—]+$/.test(n)?n:null;};
++export function observedCreatorNames(rows:Entry[]){const names=new Map<string,Set<string>>();for(const {settings:s} of rows){const id=usableId(s.identityId),n=creatorDisplayName(s.accountName);if(id&&n){const set=names.get(id)??new Set<string>();set.add(n);names.set(id,set);}}return names;}
++export function applyCreatorDirectory(rows:Entry[], directory:Map<string,string>){const current=observedCreatorNames(rows);for(const {settings:s} of rows){const id=usableId(s.identityId);if(!id||creatorDisplayName(s.accountName))continue;const observed=current.get(id);s.accountName=observed?.size===1?[...observed][0]!:observed?.size?null:creatorDisplayName(directory.get(id));}}
++export async function enrichCreatorIdentityNames(advertiserId:string,rows:Entry[]){
++ const observed=observedCreatorNames(rows),directory=new Map<string,string>();
++ // A verified name is scoped to both advertiser and exact identity; never infer from campaign names.
++ if(AppDataSource.isInitialized){try{
++  const ids=[...new Set(rows.map(r=>usableId(r.settings.identityId)).filter((id):id is string=>!!id))];
++  if(ids.length){const saved=await AppDataSource.query('SELECT identity_id, account_name FROM creator_identity_directory WHERE advertiser_id=$1 AND identity_id=ANY($2::text[])',[advertiserId,ids]);for(const r of saved)directory.set(r.identity_id,r.account_name);}
++  const current=[...observed].filter(([,names])=>names.size===1).map(([id,names])=>[id,[...names][0]!]);
++  if(current.length)await AppDataSource.query(`INSERT INTO creator_identity_directory (advertiser_id,identity_id,account_name,source) SELECT $1, x.identity_id,x.account_name,'report' FROM jsonb_to_recordset($2::jsonb) AS x(identity_id text,account_name text) ON CONFLICT(advertiser_id,identity_id) DO UPDATE SET account_name=EXCLUDED.account_name,source='report',verified_at=now() WHERE creator_identity_directory.account_name IS DISTINCT FROM EXCLUDED.account_name`,[advertiserId,JSON.stringify(current.map(([identity_id,account_name])=>({identity_id,account_name})))]);
++ }catch{/* Optional metadata must never fail the performance report. */}}
++ applyCreatorDirectory(rows,directory);
++}
+diff --git a/sql/018_creator_identity_directory.sql b/sql/018_creator_identity_directory.sql
+new file mode 100644
+--- /dev/null
++++ b/sql/018_creator_identity_directory.sql
+@@ -0,0 +1,8 @@
++CREATE TABLE IF NOT EXISTS creator_identity_directory (
++ advertiser_id text NOT NULL,
++ identity_id text NOT NULL,
++ account_name text NOT NULL,
++ source text NOT NULL CHECK (source IN ('report','ads_manager_verified')),
++ verified_at timestamptz NOT NULL DEFAULT now(),
++ PRIMARY KEY (advertiser_id, identity_id)
++);
