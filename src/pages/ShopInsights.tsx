@@ -1,3 +1,4 @@
+import { deltaTone } from "@/lib/deltaTone";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -41,7 +42,8 @@ function delta(v:number|null|undefined,old:number|null|undefined){
  return v!=null&&old!=null&&old>0?(v-old)*100/old:null;
 }
 function Delta({n}:{n:number|null}){
- return <span className={"wsi-delta "+(n==null?"":n<0?"down":n>0?"up":"")}>{n==null?"—":(n<0?"▼ ":n>0?"▲ ":"= ")+Math.abs(n).toFixed(2)+"%"}</span>;
+ const tone=deltaTone(n);
+ return <span className={"wsi-delta "+(tone==="negative"?"down":tone==="positive"?"up":"")}>{n==null?"—":(tone==="negative"?"▼ −":tone==="positive"?"▲ +":"= ")+(tone==="neutral"?"0.00":Math.abs(n).toFixed(2))+"%"}</span>;
 }
 function TabRow({labels,active,onChange,label}:{labels:string[];active:string;onChange:(v:string)=>void;label:string}){
  return <div className="wsi-tabs" aria-label={label}>{labels.map(x=><button key={x} className={active===x?"on":""} aria-pressed={active===x} onClick={()=>onChange(x)}>{x}{x==="GNE"?" ⚠":""}</button>)}</div>;

@@ -1,19 +1,19 @@
 import { useRef,useState } from "react";
 import { Download } from "lucide-react";
-import type { PerformanceFilters, Section } from "@/api/performance";
+import {DEFAULT_ADS_COMPARISON_BASIS,type PerformanceFilters,type Section,type AdsComparisonBasis} from "@/api/performance";
 import {saveVerifiedCreatorName} from "@/lib/creatorIdentityNames";
 import {collectCreatorLivePowerPoint} from "@/lib/creatorLivePowerPointData";
 import { collectWeeklyPowerPoint } from "@/lib/weeklyPowerPointData";
 import { MAX_REPORT_DAYS, reportRanges } from "@/lib/weeklySlides";
 
-type Props={filters:PerformanceFilters;account:string;shop:string;currency:string|null;timezone:string|null;unsaved:boolean;section?:Section;creatorMode?:boolean};
-export function WeeklyPowerPointExport({filters,account,shop,currency,timezone,unsaved,section,creatorMode=false}:Props) {
+type Props={filters:PerformanceFilters;account:string;shop:string;currency:string|null;timezone:string|null;unsaved:boolean;section?:Section;creatorMode?:boolean;adsComparisonBasis?:AdsComparisonBasis};
+export function WeeklyPowerPointExport({filters,account,shop,currency,timezone,unsaved,section,creatorMode=false,adsComparisonBasis=DEFAULT_ADS_COMPARISON_BASIS}:Props) {
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [result,setResult]=useState<{incomplete:boolean}|null>(null);
   const active=useRef(false);
   const [identity,setIdentity]=useState("");const [identityName,setIdentityName]=useState("");const [identityNote,setIdentityNote]=useState("");
-  const reason=unsaved?"กดใช้วันที่ก่อนส่งออก":!filters.advertiserId||(!creatorMode&&section!=="ads"&&!filters.storeId)?"เลือกบัญชีและร้านก่อนส่งออก":null;
+  const reason=unsaved?"กดใช้วันที่ก่อนส่งออก":!filters.advertiserId?"เลือกบัญชีโฆษณาก่อนส่งออก":!creatorMode&&section!=="ads"&&!filters.storeId?"เลือกร้านก่อนส่งออก":null;
   async function run() {
     if(active.current||reason) return;
     setResult(null);setError("");
@@ -21,9 +21,9 @@ export function WeeklyPowerPointExport({filters,account,shop,currency,timezone,u
     active.current=true;setBusy(true);
     try {
       const [{pages,incomplete}, {makeWeeklyPowerPoint,weeklyPowerPointFilename}]=await Promise.all([
-        creatorMode?collectCreatorLivePowerPoint(filters,{account,shop,currency,timezone}):collectWeeklyPowerPoint(filters,{account,shop,currency,timezone},section),import("@/lib/weeklyPowerPoint")
+        creatorMode?collectCreatorLivePowerPoint(filters,{account,shop,currency,timezone}):collectWeeklyPowerPoint(filters,{account,shop,currency,timezone},section,adsComparisonBasis),import("@/lib/weeklyPowerPoint")
       ]);
-      const pptx=makeWeeklyPowerPoint(pages,"Whalebuddy Report · "+shop+" · "+filters.current.from+" ถึง "+filters.current.to);
+      const pptx=makeWeeklyPowerPoint(pages,"Whalebuddy Report · "+(section==="ads"?account:shop)+" · "+filters.current.from+" ถึง "+filters.current.to);
       await pptx.writeFile({fileName:weeklyPowerPointFilename(creatorMode?"Creator-LIVE-"+account:section?section+"-"+(section==="ads"?account:shop):shop,filters.current.from,filters.current.to),compression:true});
       setResult({incomplete});
     }

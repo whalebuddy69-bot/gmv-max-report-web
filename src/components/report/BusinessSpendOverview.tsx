@@ -1,3 +1,4 @@
+import { deltaTone } from "@/lib/deltaTone";
 import {Fragment,useEffect,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
@@ -34,7 +35,7 @@ function useRevenue(range:Range,rows:AccountRow[]|undefined,enabled:boolean,gene
   return out;
  }});
 }
-function Change({current,previous,complete=true,loading=false,partial=false}:{current:number|null|undefined;previous:number|null|undefined;complete?:boolean;loading?:boolean;partial?:boolean}){if(loading)return <span className="wsi-change-neutral">…</span>;const x=complete?monthlyChange(current,previous):null;return <><span className={x===null||x===0?"wsi-change-neutral":x>0?"wsi-change-positive":"wsi-change-negative"}>{x===null?"—":`${x>0?"+":""}${x.toFixed(2)}%`}</span>{x!==null&&partial&&<small className="wsi-partial-note">ข้อมูลบางส่วน</small>}</>; }
+function Change({current,previous,complete=true,loading=false,partial=false}:{current:number|null|undefined;previous:number|null|undefined;complete?:boolean;loading?:boolean;partial?:boolean}){if(loading)return <span className="wsi-change-neutral">…</span>;const x=complete?monthlyChange(current,previous):null;const tone=deltaTone(x);return <><span className={"wsi-change-"+tone}>{x===null?"—":tone==="neutral"?"0.00%":`${x>0?"+":""}${x.toFixed(2)}%`}</span>{x!==null&&partial&&<small className="wsi-partial-note">ข้อมูลบางส่วน</small>}</>; }
 const count=new Intl.NumberFormat("en-US");
 const amount=(n:number,currency:string)=>new Intl.NumberFormat("en-US",{style:"currency",currency,maximumFractionDigits:2}).format(n);
 const THB_PER_USD=33;

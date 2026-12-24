@@ -483,3 +483,155 @@
 .wb-live-mode-selector button{padding:.62rem 1rem;border:1px solid #d5dff0;background:#f8faff;border-radius:.55rem;color:#435473;font-weight:650;cursor:pointer}
 .wb-live-mode-selector button[aria-pressed=true]{border-color:#2446e5;background:#edf2ff;color:#2446e5}
 .wb-live-mode-selector small{font-size:.75rem;font-weight:400;color:#61718c}
+
+
+/* Creator ranking: preserve creator totals, align the representative cover and value independently. */
+.wb-ranking-creators li { display:grid; grid-template-columns:1.6rem 4.5rem minmax(0,1fr) minmax(6.5rem,max-content); gap:.6rem; align-items:center; }
+.wb-rank-cover { display:grid; justify-items:start; gap:.2rem; width:4.5rem; min-width:0; }
+.wb-rank-cover img { width:4.5rem; height:6.75rem; object-fit:contain; border-radius:.45rem; background:#eef2fa; }
+.wb-rank-cover small { font-size:.65rem; line-height:1.3; overflow-wrap:anywhere; color:#526383; }
+.wb-rank-value { display:grid; justify-items:end; gap:.15rem; text-align:right; min-width:0; }
+.wb-ranking-creators .wb-rank-value small { color:#526383; font-size:.68rem; font-weight:600; }
+.wb-ranking-creators .wb-rank-amount { font-size:clamp(.9rem,1.4vw,1.15rem); white-space:nowrap; }
+@media(max-width:560px){
+  .wb-ranking-creators li { grid-template-columns:1.5rem 3.5rem minmax(0,1fr); gap:.45rem; }
+  .wb-rank-cover { width:3.5rem; grid-row:span 2; }
+  .wb-rank-cover img { width:3.5rem; height:5.25rem; }
+  .wb-ranking-creators .wb-rank-value { grid-column:3; justify-items:end; }
+}
+
+/* Product GMV Max: same column rails and text alignment for headers and values. */
+.wb-product-campaign-table,.wb-product-creative-table,.wb-product-card-table{
+  table-layout:fixed; min-width:760px;
+}
+.wb-product-campaign-table :is(th,td),
+.wb-product-creative-table :is(th,td),
+.wb-product-card-table :is(th,td){padding:.65rem .75rem;vertical-align:middle;text-align:right; font-variant-numeric:tabular-nums;}
+.wb-product-campaign-table :is(th,td):first-child,
+.wb-product-creative-table :is(th,td):first-child,
+.wb-product-card-table :is(th,td):first-child{ text-align:left;white-space:normal;overflow-wrap:anywhere; min-width:0;max-width:none; }
+.wb-product-campaign-table :is(th,td):first-child{width:29%;}
+.wb-product-campaign-table :is(th,td):nth-child(2){width:15%;text-align:left;white-space:normal;}
+.wb-product-campaign-table :is(th,td):nth-child(n+3){width:14%;text-align:right;}
+.wb-product-creative-table :is(th,td):first-child,.wb-product-card-table :is(th,td):first-child{width:36%;}
+.wb-product-creative-table :is(th,td):nth-child(n+2),.wb-product-card-table :is(th,td):nth-child(n+2){width:16%;text-align:right;}
+.wb-product-creative-row {display:flex; align-items:center; gap:.65rem; min-width:0; text-align:left;}
+.wb-product-creative-row > :is(img,.wb-creative-placeholder) {width:4.5rem;height:6.75rem;object-fit:contain;border-radius:.4rem;background:#eef2fa;flex:0 0 4.5rem;}
+.wb-product-creative-row > .wb-creative-placeholder {font-size:.65rem;padding:.25rem;}
+.wb-product-creative-label {display:grid;justify-items:start;gap:.25rem;min-width:0;overflow-wrap:anywhere;}
+.wb-product-creative-label strong,.wb-product-creative-label small{white-space:normal;overflow-wrap:anywhere;text-align:left;}
+.wb-product-creative-label .wb-video-link{white-space:nowrap;}
+.wb-ranking-creators .wb-rank-value{justify-self:end;align-self:center;white-space:nowrap}
+
+.wb-product-creative-table,.wb-product-card-table {min-width:880px;}
+.wb-product-creative-table :is(th,td):first-child,.wb-product-card-table :is(th,td):first-child{width:30%;}
+.wb-product-creative-table :is(th,td):nth-child(n+2),.wb-product-card-table :is(th,td):nth-child(n+2){width:14%;}
+
+.wb-creator-funnel-table :is(th,td):nth-child(2){text-align:left;}
+
+.wb-source-roi-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem;margin-block:.85rem;}
+.wb-source-roi-card {display:grid;gap:.35rem;}
+.wb-source-roi-card small {color:#526383;font-size:.75rem;}
+@media(max-width:560px){.wb-source-roi-grid {grid-template-columns:1fr;}}
+
+
+.wb-png-stage{position:fixed;left:-20000px;top:0;width:1200px;pointer-events:none;}
+.wb-png-report{display:block;width:1200px;padding:24px;overflow:visible;font-family:Arial,Thonburi,sans-serif;font-size:14px;color:#101a36;background:#f3f6fb;box-sizing:border-box;}
+.wb-png-heading{background:#101f52;color:white;border-radius:14px;padding:20px 24px;margin-bottom:16px;display:grid;gap:6px;}
+.wb-png-heading h1{font-size:26px;font-weight:720;}
+.wb-png-heading h2{font-size:20px;font-weight:650;}
+.wb-png-heading p{font-size:14px;color:#d0dcff;}
+.wb-png-report .wb-kpi-grid{grid-template-columns:repeat(4,minmax(0,1fr));}
+.wb-png-report .wb-source-roi-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+.wb-png-report .wb-overview-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+.wb-png-report .wb-overview-metrics{display:block;}
+.wb-png-report .wb-overview-metrics>div{grid-template-columns:minmax(0,1fr) auto;}
+.wb-png-report .wb-summary-charts{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);}
+.wb-png-report .wb-insight-scroll{overflow:visible;}
+.wb-png-report .wb-chart{height:290px;display:flex;align-items:center;}
+.wb-png-report .recharts-responsive-container,.wb-png-report .recharts-wrapper{width:100%!important;max-width:100%;height:100%!important;}
+.wb-png-report .recharts-surface{width:100%;height:100%;}
+.wb-png-report .wb-trend-chip{cursor:default;}
+.wb-png-report .wb-panel,.wb-png-report .wb-overview-card{box-shadow:none;}
+.wb-png-button:disabled{opacity:.55;cursor:not-allowed;}
+.wb-summary-source-charts{display:grid;gap:.85rem;align-content:start;min-width:0;}
+.wb-summary-trend{display:flex;flex-direction:column;}
+.wb-summary-trend .wb-chart{flex:1 1 auto;min-height:280px;}
+.wb-sales-key li{display:grid;grid-template-columns:.53rem minmax(0,1fr) auto 3rem;gap:.35rem;align-items:center;}
+.wb-sales-key li strong{margin:0;text-align:right;}
+.wb-sales-key li small{text-align:right;font-variant-numeric:tabular-nums;}
+.wb-sales-incomplete{margin:.5rem 0;display:grid;gap:.35rem;}
+.wb-sales-incomplete p{font-size:.8rem;color:#526383;display:flex;justify-content:space-between;}
+.wb-sales-incomplete strong{color:#14234a;}
+.wb-png-report .wb-summary-trend .wb-chart{height:360px;flex:1 1 auto;}
+@media(max-width:500px){.wb-sales-key li{grid-template-columns:.53rem minmax(0,1fr) auto;}.wb-sales-key li small{grid-column:3;}}
+
+/* Compact, measured report typography. All rules are limited to the off-screen PNG snapshot. */
+.wb-png-report .wb-summary-metric{padding:.65rem .75rem;gap:.3rem;min-width:0;}
+.wb-png-report .wb-summary-metric > strong{font-size:18px;line-height:1.22;letter-spacing:.005em;}
+.wb-png-report .wb-summary-kpi-top{font-size:12px;}
+.wb-png-report .wb-summary-previous{font-size:11px;line-height:1.25;display:block;}
+.wb-png-report .wb-overview-card{padding:.75rem;gap:.6rem;}
+.wb-png-report .wb-overview-metrics>div{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);padding-block:.5rem;gap:.15rem .35rem;}
+.wb-png-report .wb-overview-metrics .wb-metric-name{font-size:12px;line-height:1.25;white-space:normal;}
+.wb-png-report .wb-overview-metrics .wb-metric-value{font-size:14px;text-align:right;display:block;}
+.wb-png-report .wb-trend-table table{table-layout:fixed;width:100%;}
+.wb-png-report .wb-trend-table :is(th,td){font-size:11px;padding:.3rem .25rem;}
+.wb-png-report .wb-trend-table td{text-align:right;}
+.wb-png-report .wb-spend-key{padding:0;list-style:none;}
+.wb-png-report .wb-spend-key li{display:grid;grid-template-columns:.53rem minmax(0,1fr) minmax(0,1.05fr);gap:.3rem;font-size:11px;align-items:center;}
+.wb-png-report .wb-sales-key li{grid-template-columns:.53rem minmax(0,1fr) minmax(0,1.05fr) 3rem;}
+.wb-png-report .wb-spend-key li span{white-space:normal;min-width:0;}
+.wb-png-report .wb-spend-key li strong{margin:0;font-size:12px;text-align:right;display:block;}
+.wb-png-report .wb-sales-key li small{grid-column:auto;text-align:right;display:block;}
+.wb-png-report .wb-spend-center strong{font-size:12px;width:104px;text-align:center;display:block;}
+.wb-png-report .wb-spend-center span{font-size:11px;}
+.wb-png-report .wb-sales-incomplete p{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:.3rem;}
+.wb-png-report .wb-sales-incomplete strong{text-align:right;}
+.wb-png-report :is(.wb-summary-metric>strong,.wb-summary-previous,.wb-overview-metrics .wb-metric-value,.wb-trend-table td,.wb-spend-center strong,.wb-spend-key strong,.wb-sales-key small,.wb-sales-incomplete strong){
+  min-width:0;white-space:nowrap;overflow-wrap:normal;word-break:normal;
+  font-family:Arial,Thonburi,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.005em;line-height:1.22;
+}
+.wb-png-report .wb-spend-center strong{width:76px;}
+.wb-png-report .wb-spend-center.wb-png-donut-total{position:static;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);margin:.25rem 0 .45rem;gap:.3rem;align-items:center;justify-items:stretch;}
+.wb-png-report .wb-png-donut-total strong{width:auto;text-align:right;font-size:13px;}
+
+.wb-overview-coverage{margin-top:.7rem;}
+
+/* PNG only: retain a complete single line in each selected trend pill and source subtitle. */
+.wb-png-report .wb-trend-picker{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;margin:.55rem 0;}
+.wb-png-report .wb-trend-chip{
+  display:flex;align-items:center;justify-content:center;align-self:center;flex:0 0 auto;
+  box-sizing:border-box;width:max-content;max-width:100%;min-width:0;height:auto;min-height:29px;
+  padding:5px 12px;line-height:1.25;font-size:12px;white-space:nowrap;overflow-wrap:normal;word-break:normal;
+  font-family:Arial,Thonburi,sans-serif;text-align:center;
+}
+.wb-png-report .wb-overview-card .wb-source-title{align-items:center;gap:.55rem;min-width:0;flex:0 0 auto;}
+.wb-png-report .wb-overview-card .wb-source-title > div{
+  flex:1 1 0%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:3px;align-content:center;
+}
+.wb-png-report .wb-overview-card .wb-source-title > div > h3,
+.wb-png-report .wb-overview-card .wb-source-title > div > p{
+  margin:0;min-width:0;display:block;white-space:nowrap;overflow-wrap:normal;word-break:normal;line-height:1.25;
+  font-family:Arial,Thonburi,sans-serif;
+}
+.wb-png-report .wb-overview-card .wb-source-title > div > h3{font-size:15px;}
+.wb-png-report .wb-overview-card .wb-source-title > div > p{font-size:11px;}
+.wb-sortable-metric-heading{display:flex;align-items:center;justify-content:flex-end;gap:.25rem;white-space:nowrap;}
+.wb-sortable-metric-heading .wb-metric-drag{display:inline-flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;color:#65738e;padding:.15rem .1rem;}
+.wb-sortable-metric-heading .wb-metric-drag:active{cursor:grabbing;}
+.wb-sortable-metric-heading .wb-metric-drag:focus-visible{outline:2px solid #2446e5;outline-offset:2px;border-radius:3px;}
+.wb-ads-campaign-table :is(th,td):nth-child(-n+3){text-align:left;}
+.wb-campaign-status{display:inline-flex;align-items:center;gap:.35rem;font-weight:650;font-size:.73rem;line-height:1.35;padding:.24rem .52rem;border-radius:999px;white-space:nowrap;background:#edf1f7;color:#596980;border:1px solid #d9e0ec;}
+.wb-campaign-status i{display:inline-block;width:.48rem;height:.48rem;border-radius:50%;background:currentColor;flex:none;}
+.wb-campaign-status-active{background:#e4f7eb;border-color:#b5e5c7;color:#08743b;}
+.wb-campaign-status-inactive{background:#fce8ec;border-color:#f4c0cb;color:#ad2440;}
+.wb-campaign-status-pending{background:#fff4de;border-color:#f2dca2;color:#76551a;}
+.wb-ads-comparison-basis{display:flex;align-items:center;justify-content:space-between;gap:.75rem 1rem;flex-wrap:wrap;}
+.wb-ads-comparison-basis h3{font-size:.95rem;font-weight:700;}
+.wb-ads-comparison-basis p{font-size:.78rem;color:#526383;margin-top:.2rem;}
+.wb-ads-comparison-basis [role=group]{display:flex;flex-wrap:wrap;gap:.35rem;}
+.wb-ads-comparison-basis button{font-size:.8rem;border:1px solid #d5dff0;border-radius:.5rem;padding:.45rem .65rem;background:#fff;color:#32476a;font-weight:600;}
+.wb-ads-comparison-basis button[aria-pressed=true]{background:#1436b8;color:#fff;border-color:#1436b8;}
+.wb-overview-ads-basis-note{font-weight:650;margin-top:.35rem;}
+.wb-overview-ads-basis-controls{justify-content:flex-start;margin-top:.35rem;gap:.35rem;}

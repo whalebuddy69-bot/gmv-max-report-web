@@ -1,17 +1,17 @@
 import { useRef,useState } from "react";
 import { Download, Layers } from "lucide-react";
-import { fetchPerformanceAccount,fetchPerformanceStores,type PerformanceFilters,type Section } from "@/api/performance";
+import { DEFAULT_ADS_COMPARISON_BASIS, fetchPerformanceAccount,fetchPerformanceStores,type PerformanceFilters,type Section,type AdsComparisonBasis } from "@/api/performance";
 import {collectCreatorLivePowerPoint} from "@/lib/creatorLivePowerPointData";
 import { collectWeeklyPowerPoint } from "@/lib/weeklyPowerPointData";
 import { reportRanges } from "@/lib/weeklySlides";
 type Choice={id:string;name:string};
 type ShopState={status:"loading"|"ready"|"error";shops:Choice[]};
 type Target={account:Choice;shop?:Choice};
-type Props={accounts:Choice[];filters:PerformanceFilters;section?:Section;currentShops:Choice[];unsaved:boolean;creatorMode?:boolean};
+type Props={accounts:Choice[];filters:PerformanceFilters;section?:Section;currentShops:Choice[];unsaved:boolean;creatorMode?:boolean;adsComparisonBasis?:AdsComparisonBasis};
 type Outcome={target:string;status:"complete"|"partial"|"failed"|"cancelled";file?:string;message?:string};
 const MAX_FILES=40;
 const title=(section?:Section)=>section?({ads:"Ads Manager",product:"Product GMV Max",live:"LIVE GMV Max"})[section]:"Overview";
-export function BulkReportExport({accounts,filters,section,currentShops,unsaved,creatorMode=false}:Props){
+export function BulkReportExport({accounts,filters,section,currentShops,unsaved,creatorMode=false,adsComparisonBasis=DEFAULT_ADS_COMPARISON_BASIS}:Props){
  const needsShop=section!=="ads"&&!creatorMode;
  const reportTitle=creatorMode?"Continuous Ads · Creator":title(section);
  const [search,setSearch]=useState("");
@@ -73,7 +73,7 @@ export function BulkReportExport({accounts,filters,section,currentShops,unsaved,
         if(shop){const allowed=await fetchPerformanceStores(account.id,signal);if(!allowed.some(x=>x.id===shop.id))throw Error("บัญชีนี้ไม่มีสิทธิ์ร้านที่เลือก");}
         const targetFilters:PerformanceFilters={advertiserId:account.id,storeId:shop?.id??"",current:period,comparison};
         const scope={account:account.name,shop:shop?.name??"",currency:accountInfo.currency,timezone:accountInfo.timezone};
-        const {pages,incomplete}=creatorMode?await collectCreatorLivePowerPoint(targetFilters,scope):await collectWeeklyPowerPoint(targetFilters,scope,reportSection);
+        const {pages,incomplete}=creatorMode?await collectCreatorLivePowerPoint(targetFilters,scope):await collectWeeklyPowerPoint(targetFilters,scope,reportSection,adsComparisonBasis);
         const pptx=makeWeeklyPowerPoint(pages,"WhaleBuddy · "+reportTitle+" · "+label+" · "+period.from+" ถึง "+period.to);
         const file=weeklyPowerPointFilename(reportTitle+"-"+account.name+(shop?"-"+shop.name:""),period.from,period.to).replace(/\.pptx$/, "-"+account.id+(shop?"-"+shop.id:"")+".pptx");
         const bytes=await pptx.write({outputType:pptx.OutputType.arraybuffer,compression:true});

@@ -43,6 +43,7 @@ const router = createBrowserRouter([
             path: "shop-insights/:shop?",
             lazy: async () => ({ Component: (await import("@/pages/ShopInsights")).ShopInsightsPage }),
           }] : []),
+          { path: "data-health", lazy: async () => ({ Component: (await import("@/pages/DataHealth")).DataHealthPage }) },
           { path: "organic-content", lazy: async () => ({ Component: (await import("@/pages/OrganicContent")).OrganicContentPage }) },
           { path: "billing", lazy: async () => ({ Component: (await import("@/pages/Billing")).BillingPage }) },
           { path: "meta", lazy: async () => ({ Component: (await import("@/pages/Meta")).MetaPage }) },

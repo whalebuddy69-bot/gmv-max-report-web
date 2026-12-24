@@ -5,34 +5,32 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDateLabel, formatValue } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { deltaTone } from "@/lib/deltaTone";
 
 interface CardSpec {
   key: keyof SummaryTotals;
   label: string;
   format: ValueFormat;
-  higherIsBetter: boolean;
   formula?: string;
 }
 
 const CARDS: readonly CardSpec[] = [
-  { key: "grossRevenue", label: "Gross revenue", format: "currency", higherIsBetter: true },
-  { key: "orders", label: "SKU orders", format: "integer", higherIsBetter: true },
+  { key: "grossRevenue", label: "Gross revenue", format: "currency" },
+  { key: "orders", label: "SKU orders", format: "integer" },
   {
     key: "roi",
     label: "ROI",
     format: "ratio",
-    higherIsBetter: true,
     formula: "SUM(Gross revenue) / SUM(Cost)",
   },
-  { key: "cost", label: "Cost", format: "currency", higherIsBetter: false },
+  { key: "cost", label: "Cost", format: "currency" },
   {
     key: "costPerOrder",
     label: "Cost per order",
     format: "currency",
-    higherIsBetter: false,
     formula: "SUM(Cost) / SUM(SKU orders)",
   },
-  { key: "campaigns", label: "Campaigns with data", format: "integer", higherIsBetter: true },
+  { key: "campaigns", label: "Campaigns with data", format: "integer" },
 ];
 
 /** Video and creator counts, shown after the six above and only where they mean what they say */
@@ -41,7 +39,6 @@ const CONTENT_CARDS: readonly CardSpec[] = [
     key: "totalVideos",
     label: "Videos advertised",
     format: "integer",
-    higherIsBetter: true,
     formula:
       "จำนวนวิดีโอที่มีการยิงแอดในช่วงที่เลือก - ไม่ใช่คลังวิดีโอทั้งหมดของร้าน " +
       "GMV Max ไม่มี endpoint ที่คืนคลังทั้งร้าน วิดีโอที่ไม่เคยถูกยิงแอดจึงไม่ถูกนับ",
@@ -50,14 +47,12 @@ const CONTENT_CARDS: readonly CardSpec[] = [
     key: "videosWithSales",
     label: "Videos with sales",
     format: "integer",
-    higherIsBetter: true,
     formula: "วิดีโอที่ทำ SKU orders ได้มากกว่า 0 ในช่วงที่เลือก",
   },
   {
     key: "creatorsWithSales",
     label: "Creators with sales",
     format: "integer",
-    higherIsBetter: true,
     formula:
       "จำนวนบัญชี TikTok ที่วิดีโอทำ SKU orders ได้มากกว่า 0 - " +
       "โพสต์ของร้านเองไม่มีชื่อบัญชีติดมา จึงเพิ่ม Videos with sales แต่ไม่เพิ่มการ์ดนี้",
@@ -143,7 +138,6 @@ export function SummaryCards({
                   </p>
                   <DeltaBadge
                     delta={delta}
-                    higherIsBetter={card.higherIsBetter}
                     previousRange={summary?.previousRange}
                   />
                 </>
@@ -180,21 +174,18 @@ export function SummaryCards({
 
 function DeltaBadge({
   delta,
-  higherIsBetter,
   previousRange,
 }: {
   delta: number | null;
-  higherIsBetter: boolean;
   previousRange: { from: string; to: string } | undefined;
 }) {
   if (delta === null) {
     return <p className="mt-0.5 text-xs text-muted-foreground">ไม่มีข้อมูลช่วงก่อนหน้า</p>;
   }
 
-  // Under half a percent, direction is noise; showing an arrow implies a trend.
-  const flat = Math.abs(delta) < 0.5;
-  const good = higherIsBetter ? delta > 0 : delta < 0;
-  const Icon = flat ? Minus : delta > 0 ? ArrowUp : ArrowDown;
+  const tone=deltaTone(delta,1);
+  const flat=tone==="neutral";
+  const Icon = flat ? Minus : tone==="positive" ? ArrowUp : ArrowDown;
 
   const title = previousRange
     ? `เทียบกับ ${formatDateLabel(previousRange.from)} – ${formatDateLabel(previousRange.to)}`
@@ -204,12 +195,12 @@ function DeltaBadge({
     <p
       className={cn(
         "mt-0.5 flex items-center gap-0.5 text-xs",
-        flat ? "text-muted-foreground" : good ? "text-success" : "text-destructive",
+        flat ? "text-muted-foreground" : tone==="positive" ? "text-success" : "text-destructive",
       )}
       title={title}
     >
       <Icon className="h-3 w-3 shrink-0" aria-hidden />
-      <span className="tabular">{Math.abs(delta).toFixed(1)}%</span>
+      <span className="tabular">{flat?"0":(tone==="positive"?"+":"−")+Math.abs(delta).toFixed(1)}%</span>
       <span className="text-muted-foreground">เทียบช่วงก่อน</span>
     </p>
   );

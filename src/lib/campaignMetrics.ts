@@ -3,7 +3,7 @@ import type { MetricValues } from "@/api/performance";
 export const campaignMetricDefaults = ["spend","reach","impressions","cpm","clicks","ctr","cpc",
   "videoViews","views2s","views6s","completedViews","conversions"] as const;
 export const campaignMetricOptions = [...campaignMetricDefaults,"frequency","costPer1000Reached",
-  "costPerVideoView","costPer6sView","completionRate","view6sRate","videosAdvertised","purchase","roas"] as const;
+  "costPerVideoView","costPer6sView","completionRate","view6sRate","videosAdvertised","purchase","roas","revenue"] as const;
 export type CampaignMetric = typeof campaignMetricOptions[number];
 
 export function readCampaignMetrics(saved: string | null): CampaignMetric[] {
@@ -31,4 +31,12 @@ export function withCampaignRates(v: MetricValues): MetricValues {
     completionRate: rate(v.completedViews, v.videoViews, 100),
     view6sRate: rate(v.views6s, v.videoViews, 100),
   };
+}
+
+/** Reorder only already-selected metric IDs; identifiers such as Campaign stay outside the array. */
+export function reorderMetricColumns<T extends string>(columns:readonly T[],from:string,to:string):T[]{
+  const a=columns.findIndex(c=>c===from),b=columns.findIndex(c=>c===to);
+  if(a<0||b<0||a===b)return [...columns];
+  const next=[...columns];const [moved]=next.splice(a,1);if(moved!==undefined)next.splice(b,0,moved);
+  return next;
 }

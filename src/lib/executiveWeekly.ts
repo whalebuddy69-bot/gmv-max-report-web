@@ -1,5 +1,5 @@
 
-import type { CreativeCovers, DateRange, PerformanceReport, RankEntry, Section } from "@/api/performance";
+import type { CreativeCovers, DateRange, PerformanceReport, AdsComparisonBasis, RankEntry, Section } from "@/api/performance";
 import type { LiveCreatorDay } from "@/api/liveDaily";
 import type { ReportPage, ReportSources, WeeklyInput, reportRanges } from "./weeklySlides";
 
@@ -12,6 +12,7 @@ export type ExecutiveInput=Omit<WeeklyInput,"breakdown"|"ranges"|"week"|"month">
   adsCampaigns?:{current?:ReportCampaign[];previous?:ReportCampaign[]};
   liveCreators?:LiveCreatorDay[];
   section?:Section;
+  adsComparisonBasis?:AdsComparisonBasis;
   creativeCovers?:CreativeCovers|null;
   ranking?:{products:RankEntry[];creators:RankEntry[];creatorStatus:"available"|"partial"|"unavailable";creatorCoverage?:{unidentifiedVideos?:number}};
 };
@@ -26,6 +27,7 @@ const short=(s:string,n:number)=>s.length>n?s.slice(0,n-1)+"…":s;
 const metric=(s:PerformanceReport|undefined,k:string)=>s?.current.totals[k]??null;
 const ratio=(a:number|null,b:number|null)=>a!=null&&b!=null&&b>0?a/b:null;
 function coveredTotal(s:PerformanceReport|undefined,k:string,r:DateRange){
+  if(s?.cohortCount!=null)return metric(s,k);
   const rows=s?.current.days.filter(x=>x.date>=r.from&&x.date<=r.to&&x.values[k]!=null);
   return new Set(rows?.map(row=>row.date)).size===days(r)?metric(s,k):null;
 }
@@ -43,6 +45,7 @@ export function renderExecutiveWeekly(d:ExecutiveInput):ReportPage[]{
   const wi=d.ranges.current;
   const prior=d.ranges.comparison;
   const comparisonDates="ช่วงที่เลือก: "+span(wi)+"  |  ช่วงก่อนหน้า: "+span(prior);
+  const adsBasisLabel=d.adsComparisonBasis==="current-campaigns"?"Ads Manager: เทียบชุดแคมเปญเดียวกัน":"Ads Manager: ข้อมูลย้อนหลังทั้งบัญชี";
   const provisional=d.isProvisional?" · รวมวันนี้ ตัวเลขยังเปลี่ยนได้":"";
   function start(id:string,label:string,title:string,sub=span(wi)){
     p={id,background:BG,elements:[]};pages.push(p);
@@ -284,7 +287,7 @@ export function renderExecutiveWeekly(d:ExecutiveInput):ReportPage[]{
       return {cells:[label,fmt(a),fmt(b),shown],delta};
     }),31);
   t(40,322,640,34,"เทียบยอดรวมช่วงละ "+d.ranges.days+" วัน · ไม่คำนวณ % เมื่อข้อมูลไม่ครบหรือช่วงก่อนหน้าเป็นศูนย์",10,M);
-  foot("ROI เทียบจากยอดขาย ÷ ค่าโฆษณาของแต่ละช่วง"+provisional);
+  foot((!d.section||d.section==="ads"?adsBasisLabel+" · ":"")+"ROI เทียบจากยอดขาย ÷ ค่าโฆษณาของแต่ละช่วง"+provisional);
   if(!d.section)return pages;
   const ids={ads:["wb_ads","wb_ads_creatives"],product:["wb_products","wb_product_creatives"],live:["wb_live"]}[d.section];
   const active=pages.filter(page=>ids.includes(page.id)||page.id==="wb_comparison");

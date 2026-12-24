@@ -1,3 +1,4 @@
+import { deltaTone,deltaTextTone } from "@/lib/deltaTone";
 import { useState } from "react";
 import { BarChart3, Eye, MousePointer2, Wallet } from "lucide-react";
 import { DateRangePicker } from "@/components/shared/DateRangePicker";
@@ -179,7 +180,7 @@ export function MetaPage() {
       ? ((now - before) / before) * 100 : null;
     return [metric.label, availableDates && rows.length ? metric.format(current) : "—",
       baselineRows.length ? metric.format(baseline) : "—",
-      change == null ? "—" : (change > 0 ? "▲ " : change < 0 ? "▼ " : "= ") + new Intl.NumberFormat("th-TH", { maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(change) + "%"];
+      change == null ? "—" : (deltaTone(change,1)==="positive"?"▲ ":deltaTone(change,1)==="negative"?"▼ ":"= ") + new Intl.NumberFormat("th-TH", { maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(change) + "%"];
   });
   const chosen = rows.find(row => row.id === campaignId);
   const pair = chosen ? assetPairs[demo.findIndex(item => item.id === chosen.id)] : null;
@@ -253,10 +254,8 @@ export function MetaPage() {
       cp("ช่วงเปรียบเทียบ  " + baselineLabel, .72, 4.16, 8.4, 16, "B6CEFA");
       cp(accountLabel + "  /  ข้อมูลจำลอง", .72, 6.53, 8.4, 13, "B6CEFA");
       cp("FACEBOOK ADS", 9.6, .62, 3.3, 17);
-      const compareColors = (delta: string, index: number) => {
-        if (comparisonMetrics[index] === "spend" || !/^[▲▼]/.test(delta)) return "485775";
-        const lowerBetter = ["cpm", "cpc", "cpr"].includes(comparisonMetrics[index] ?? "");
-        return ((delta.startsWith("▲") && !lowerBetter) || (delta.startsWith("▼") && lowerBetter)) ? "137346" : "B42635";
+      const compareColors = (delta: string) => {
+        const tone=deltaTextTone(delta);return tone==="positive"?"137346":tone==="negative"?"B42635":"485775";
       };
       addPage("เทียบ " + comparisonRows.length + " KPI กับช่วงก่อนหน้า",
         rangeLabel + "  |  เทียบ " + baselineLabel + (!baselineAvailable || !availableDates ? "  |  ข้อมูลไม่ครบช่วง" : ""),
@@ -280,7 +279,7 @@ export function MetaPage() {
         const av = a == null ? null : normalized ? a / shownDays.length : a;
         const bv = b == null ? null : normalized ? b / monthDays.length : b;
         const d = av != null && bv != null && bv !== 0 ? 100 * (av - bv) / bv : null;
-        const direction = d == null ? "—" : (d > 0 ? "▲ " : d < 0 ? "▼ " : "= ") +
+        const direction = d == null ? "—" : (deltaTone(d,1)==="positive"?"▲ ":deltaTone(d,1)==="negative"?"▼ ":"= ") +
           new Intl.NumberFormat("th-TH", { maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(d) + "%";
         return [def.label + (normalized ? " / วัน" : ""),
           a == null ? "—" : normalized ? asDaily(id,a,shownDays.length) : def.format(current),
@@ -446,7 +445,7 @@ export function MetaPage() {
       <div className="mt-3 overflow-x-auto"><table aria-label="ผลเปรียบเทียบช่วงวันที่" className="w-full min-w-[29rem] text-left text-sm">
         <thead className="bg-blue-50"><tr>{["เมตริก", "ช่วงหลัก", "ช่วงเทียบ", "เปลี่ยนแปลง"].map(label => <th className="p-3" key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{comparisonRows.map(([label, ...values]) => <tr key={label} className="border-t border-border"><th className="p-3" scope="row">{label}</th>
-          {values.map((value, i) => <td key={i} className="p-3 tabular">{value}</td>)}</tr>)}</tbody>
+          {values.map((value, i) => <td key={i} className={"p-3 tabular"+(i===2?" font-semibold "+(deltaTextTone(value)==="positive"?"text-success":deltaTextTone(value)==="negative"?"text-destructive":"text-muted-foreground"):"")}>{value}</td>)}</tr>)}</tbody>
       </table></div>
       <p className="mt-2 text-xs text-muted-foreground">{manualBase ? "เทียบช่วงที่เลือกเอง · สองช่วงอาจมีจำนวนวันไม่เท่ากัน" : "เทียบกับช่วงก่อนหน้าที่ติดกันและมีจำนวนวันเท่ากัน"}</p>
     </section>}

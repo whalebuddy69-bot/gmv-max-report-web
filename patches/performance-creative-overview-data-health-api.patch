@@ -1,0 +1,830 @@
+--- a/src/routes/performance.route.ts
++++ b/src/routes/performance.route.ts
+@@ -6 +6 @@
+-  liveCreatorTrend, livePerformanceTrend, liveCampaignPerformance, adsCreativeCovers, productCreativeCovers, accountPerformance, adsAdvertisedVideos, adsCampaignPerformance, adsFunnelPerformance, adsCreativePerformance, productCampaignPerformance,
++  liveCreatorTrend, livePerformanceTrend, liveCampaignPerformance, adsCreativeCovers, productCreativeCovers, accountPerformance, adsAdvertisedVideos, adsCampaignPerformance, adsCampaignStatuses, adsCampaignStatusLimit, adsCohortPerformance, adsComparisonCohortLimit, adsFunnelPerformance, adsCreativePerformance, productCampaignPerformance, productCampaignCreatives, productRepresentativeCovers,
+@@ -33,0 +34,2 @@
++  adsCommerce: z.literal("1").optional(),
++  adsCampaignIds:z.string().max(adsComparisonCohortLimit*25).transform(v=>v.split(",")).pipe(z.array(id).min(1).max(adsComparisonCohortLimit)).optional(),
+@@ -101 +103 @@
+-    const { advertiserId, storeId, section, from, to, compareFrom, compareTo, liveViews, productGrain } = filters;
++    const { advertiserId, storeId, section, from, to, compareFrom, compareTo, liveViews, productGrain,adsCommerce,adsCampaignIds } = filters;
+@@ -106 +108,4 @@
+-    const client = performanceClient(advertiserId, includeLiveViews ? 110_000 : undefined);
++    const client = performanceClient(advertiserId, includeLiveViews||adsCampaignIds ? 110_000 : undefined);
++    if(section==="ads"&&adsCampaignIds){
++      return void res.json(await sharedPerformanceRequest(`ads-cohort:${JSON.stringify(filters)}`,()=>adsCohortPerformance(client,advertiserId,{from,to},comparison,adsCampaignIds,adsCommerce==="1")));
++    }
+@@ -108 +113 @@
+-      performanceReport(client, { advertiserId, storeId }, section, { from, to }, comparison, includeLiveViews, productGrain === "store"),
++      performanceReport(client, { advertiserId, storeId }, section, { from, to }, comparison, includeLiveViews, productGrain === "store",section==="ads"&&adsCommerce==="1"),
+@@ -161,2 +166,2 @@
+-    const filters = validate(range.extend({ advertiserId: id, compareFrom: z.string(), compareTo: z.string() }), req.query);
+-    const { advertiserId, from, to, compareFrom, compareTo } = filters;
++    const filters = validate(range.extend({ advertiserId: id, compareFrom: z.string(), compareTo: z.string(),adsComparisonBasis:z.enum(["current-campaigns","all-account"]).optional() }), req.query);
++    const { advertiserId, from, to, compareFrom, compareTo,adsComparisonBasis } = filters;
+@@ -168 +173 @@
+-      accountPerformance(client, advertiserId, { from, to }, comparison)));
++      accountPerformance(client, advertiserId, { from, to }, comparison,adsComparisonBasis)));
+@@ -184 +189 @@
+-    const filters = validate(range.extend({ advertiserId: id }), req.query);
++    const filters = validate(range.extend({ advertiserId: id,revenue:z.literal("1").optional() }), req.query);
+@@ -188,2 +193,11 @@
+-      adsCampaignPerformance(client, filters.advertiserId, filters)));
+-  } catch (error) { next(error); }
++      adsCampaignPerformance(client, filters.advertiserId, filters,filters.revenue==="1")));
++  } catch (error) { next(error); }
++});
++
++performanceRouter.get("/ads/campaign-statuses",async(req,res,next)=>{
++  try{
++    const filters=validate(z.object({advertiserId:id,ids:z.string().max(adsCampaignStatusLimit*25).transform(v=>v.split(",")).pipe(z.array(id).min(1).max(adsCampaignStatusLimit))}),req.query);
++    const ids=[...new Set(filters.ids)].sort();
++    const client=performanceClient(filters.advertiserId);
++    res.json(await sharedPerformanceRequest(`ads-status:${filters.advertiserId}:${ids.join(",")}`,()=>adsCampaignStatuses(client,filters.advertiserId,ids)));
++  }catch(error){next(error);}
+@@ -207 +221 @@
+-      coverMode: z.enum(["none","only"]).optional(),
++      coverMode: z.enum(["none","only"]).optional(),revenue:z.literal("1").optional(),
+@@ -212 +226 @@
+-      adsCreativePerformance(client, filters.advertiserId, filters, filters.page, filters.material, filters.campaignId, filters.coverMode)));
++      adsCreativePerformance(client, filters.advertiserId, filters, filters.page, filters.material, filters.campaignId, filters.coverMode,filters.revenue==="1")));
+@@ -253,0 +268,19 @@
++performanceRouter.get("/product/representative-covers",async(req,res,next)=>{
++  try {
++    const filters=validate(scope.required().extend({ids:z.string().regex(/^\d{16,24}(,\d{16,24}){0,4}$/),productIds:z.string().regex(/^\d{1,24}(,\d{1,24}){0,9}$/).optional()}),req.query);
++    const client=performanceClient(filters.advertiserId,27_000);
++    res.json(await sharedPerformanceRequest(`product-representative-covers:${JSON.stringify(filters)}`,
++      ()=>productRepresentativeCovers(client,filters,filters.ids.split(","),AbortSignal.timeout(30_000),filters.productIds?.split(",")??[])));
++  }catch(error){next(error);}
++});
++
++performanceRouter.get("/product/campaign-creatives", async (req,res,next)=>{
++  try {
++    const filters=validate(scope.merge(range).required().extend({campaignId:id}),req.query);
++    checkRange(filters);
++    const client=performanceClient(filters.advertiserId,90_000);
++    res.json(await sharedPerformanceRequest(`product-campaign-creatives:${JSON.stringify(filters)}`,
++      ()=>productCampaignCreatives(client,filters,filters,filters.campaignId)));
++  } catch(error){next(error);}
++});
++
+--- a/src/services/performance.service.test.ts
++++ b/src/services/performance.service.test.ts
+@@ -2 +2 @@
+-import { liveCampaignPerformance, livePerformanceTrend, accountPerformance, adsCampaignPerformance, adsCreativePerformance, aggregatePerformance, performanceReport, productRankings, weeklyProductBreakdown } from "./performance.service";
++import { liveCampaignPerformance, livePerformanceTrend, accountPerformance, adsCampaignPerformance, adsCampaignStatuses, adsCohortPerformance, classifyAdsCampaignStatus, adsCreativePerformance, aggregatePerformance, performanceReport, productRankings, weeklyProductBreakdown, productCampaignCreatives, productRepresentativeCovers } from "./performance.service";
+@@ -4 +4,3 @@
+-
++import { AppError } from "../utils/errors";
++
++vi.mock("../db/dataSource",()=>({AppDataSource:{isInitialized:false,query:vi.fn(async()=>[])}}));
+@@ -114,0 +117,104 @@
++  });
++
++  it("opts into exact Shop revenue and purchase fields only for Ads Manager, weighting ROAS by spend",async()=>{
++    const {client,calls}=fakeMcp((_name,args)=>({list:[
++      row({advertiser_id:"123",stat_time_day:args.start_date},{spend:"10",conversion:"13",total_onsite_shopping_value:"100",onsite_shopping:"4"}),
++      row({advertiser_id:"123",stat_time_day:args.end_date},{spend:"30",conversion:"5",total_onsite_shopping_value:"0",onsite_shopping:"0"}),
++    ]}));
++    const base=await performanceReport(client,{advertiserId:"123"},"ads",current,current);
++    expect(calls[0]?.args.metrics).not.toContain("total_onsite_shopping_value");
++    expect(base.current.totals).not.toHaveProperty("revenue");
++    const expanded=await performanceReport(client,{advertiserId:"123"},"ads",current,current,false,false,true);
++    expect(calls[1]?.args.metrics).toEqual(expect.arrayContaining(["total_onsite_shopping_value","onsite_shopping"]));
++    expect(expanded.current.totals).toMatchObject({spend:40,conversions:18,revenue:100,purchase:4,roas:2.5});
++    expect(expanded.current.days.map(d=>[d.values.revenue,d.values.purchase,d.values.roas])).toEqual([[100,4,10],[0,0,0]]);
++    expect(calls.filter(c=>c.name==="report_integrated_get")).toHaveLength(2);
++  });
++
++  it("keeps missing, duplicate and zero-spend Shop metrics unknown without altering base totals",()=>{
++    const a=row({advertiser_id:"123",stat_time_day:current.from},{spend:"10",conversion:"9",total_onsite_shopping_value:"50",onsite_shopping:"2"});
++    const b=row({advertiser_id:"123",stat_time_day:current.to},{spend:"0",conversion:"0",total_onsite_shopping_value:"8"});
++    expect(aggregatePerformance([a,b],"ads",true).totals).toMatchObject({revenue:58,purchase:null,roas:5.8,conversions:9});
++    expect(aggregatePerformance([b],"ads",true).totals).toMatchObject({revenue:8,purchase:null,roas:null});
++    expect(aggregatePerformance([a,a],"ads",true).totals).toMatchObject({revenue:null,purchase:null,roas:null});
++    expect(aggregatePerformance([],"ads",true).totals).toMatchObject({revenue:null,purchase:null,roas:null});
++    expect(aggregatePerformance([a,row({stat_time_day:current.to},{spend:30})],"ads",true).totals).toMatchObject({spend:40,revenue:null,purchase:null,roas:null});
++  });
++
++  it("falls back to historical metrics only on explicit unsupported metric error",async()=>{
++    const call=vi.fn(async(_tool:string,args:Args)=>{
++      if((args.metrics as string[]).includes("total_onsite_shopping_value"))throw new AppError("unsupported","TIKTOK_MCP_QUERY",502);
++      return {list:[row({advertiser_id:"123",stat_time_day:current.from},{spend:9,conversion:2})]};
++    });
++    const client={call} as unknown as TikTokMcp;
++    const report=await performanceReport(client,{advertiserId:"123"},"ads",current,current,false,false,true);
++    expect(call).toHaveBeenCalledTimes(2);
++    expect(report.current.totals).toMatchObject({spend:9,conversions:2,revenue:null,purchase:null,roas:null});
++  });
++
++  it("reads opted-in campaign Revenue from the same campaign grain, then exact creative Revenue from matched material ID",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="creative_report_get")return {list:[{info:{material_id:"801",material_name:"Creative"},metrics:{spend:"12",impressions:"20"}}]};
++      if((args.dimensions as string[]).includes("video_material_id"))return {list:[
++        row({video_material_id:"801"},{total_onsite_shopping_value:"42",onsite_shopping:"2",onsite_shopping_roas:"3.5"}),
++        row({video_material_id:"999"},{total_onsite_shopping_value:"9999"}),
++      ]};
++      return {list:[row({campaign_id:"71"},{campaign_name:"Sales",objective_type:"SALES",spend:"12",conversion:"8",total_onsite_shopping_value:"42",onsite_shopping:"2",onsite_shopping_roas:"3.5"})]};
++    });
++    const regular=await adsCampaignPerformance(client,"78",current);
++    expect(calls[0]?.args.metrics).not.toContain("total_onsite_shopping_value");
++    expect(regular.campaigns[0]?.values).not.toHaveProperty("revenue");
++    const expanded=await adsCampaignPerformance(client,"78",current,true);
++    expect(expanded.campaigns[0]?.values).toMatchObject({revenue:42,purchase:2,roas:3.5,conversions:8});
++    const creative=await adsCreativePerformance(client,"78",current,1,"VIDEO","71","none",true);
++    expect(creative.creatives[0]?.values).toMatchObject({revenue:42,purchase:2,roas:3.5});
++    expect(calls.find(c=>(c.args.dimensions as string[]|undefined)?.includes("video_material_id"))?.args.metrics).toContain("total_onsite_shopping_value");
++  });
++
++  it("compares identical current campaign IDs on exact period grain and charts daily grain",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      expect(name).toBe("report_integrated_get");expect(args.advertiser_id).toBe("123");
++      expect(args.data_level).toBe("AUCTION_CAMPAIGN");
++      expect(args.filtering).toEqual([{field_name:"campaign_ids",filter_type:"IN",filter_value:'["11","22","33"]'},
++        {field_name:"campaign_status",filter_type:"IN",filter_value:'["STATUS_ALL"]'}]);
++      const metrics=(spend:number,revenue:number,purchase:number)=>({spend,impressions:100,clicks:4,conversion:2,total_onsite_shopping_value:revenue,onsite_shopping:purchase});
++      if((args.dimensions as string[]).includes("stat_time_day"))return {list:[
++        row({campaign_id:"11",stat_time_day:current.from},metrics(20,100.01,2)),
++        row({campaign_id:"22",stat_time_day:current.from},metrics(5,0,0)),
++        row({campaign_id:"33",stat_time_day:current.from},metrics(5,20,1)),
++      ]};
++      if(args.start_date===current.from)return {list:[
++        row({campaign_id:"11"},metrics(20,100,2)),row({campaign_id:"22"},metrics(5,0,0)),row({campaign_id:"33"},metrics(5,20,1)),
++      ]};
++      return {list:[row({campaign_id:"22"},metrics(10,50,1)),row({campaign_id:"11"},metrics(0,0,0)),row({campaign_id:"33"},metrics(0,0,0))]};
++    });
++    const report=await adsCohortPerformance(client,"123",current,previous,["33","22","11"],true);
++    expect(report.cohortCount).toBe(3);
++    expect(report.current.totals).toMatchObject({spend:30,revenue:120,purchase:3,roas:4});
++    expect(report.comparison.totals).toMatchObject({spend:10,revenue:50,purchase:1,roas:5});
++    expect(report.current.days[0]?.values).toMatchObject({spend:30,revenue:120.01,purchase:3,roas:120.01/30});
++    expect(report.comparison.days).toEqual([]);
++    expect(calls).toHaveLength(3);
++  });
++  it("excludes prior-only IDs, preserves unknown missing metrics and handles successful exact noRows",async()=>{
++    const {client}=fakeMcp((_name,args)=>args.start_date===previous.from?{list:[]}:{list:[
++      row({campaign_id:"11",...((args.dimensions as string[]).includes("stat_time_day")?{stat_time_day:current.from}:{})},{spend:20,impressions:50,clicks:5,conversion:2,total_onsite_shopping_value:"0"}),
++    ]});
++    const r=await adsCohortPerformance(client,"123",current,previous,["11"],true);
++    expect(r.current.totals).toMatchObject({spend:20,revenue:0,purchase:null,roas:0});
++    expect(r.comparison.totals).toMatchObject({spend:0,revenue:0,purchase:0,roas:null});
++    const wrong=fakeMcp(()=>({list:[row({campaign_id:"44"},{spend:10000,total_onsite_shopping_value:90000})]}));
++    await expect(adsCohortPerformance(wrong.client,"123",current,previous,["11"],true)).rejects.toMatchObject({code:"TIKTOK_REPORT_INCOMPLETE"});
++  });
++  it("rejects a missing whole current-cohort campaign rather than reporting a partial total",async()=>{
++    const {client}=fakeMcp((_name,args)=>({list:[
++      row({campaign_id:"11",...((args.dimensions as string[]).includes("stat_time_day")?{stat_time_day:current.from}:{})},{spend:10,total_onsite_shopping_value:20,onsite_shopping:1}),
++    ]}));
++    await expect(adsCohortPerformance(client,"123",current,previous,["11","22"],true)).rejects.toMatchObject({code:"TIKTOK_REPORT_INCOMPLETE"});
++  });
++  it("does not fetch optional Shop metrics in default same-campaign report",async()=>{
++    const {client,calls}=fakeMcp((_name,args)=>({list:[row({campaign_id:"11",...((args.dimensions as string[]).includes("stat_time_day")?{stat_time_day:current.from}:{})},{spend:5})]}));
++    const r=await adsCohortPerformance(client,"123",current,current,["11"],false);
++    expect(calls).toHaveLength(2);
++    expect(calls.every(c=>!(c.args.metrics as string[]).includes("total_onsite_shopping_value"))).toBe(true);
++    expect(r.current.totals).not.toHaveProperty("revenue");
+@@ -206,0 +313,91 @@
++  it("marks incomplete source ROI without changing historical selected-shop totals",()=>{
++    const good=row({stat_time_day:current.from},{cost:"5",gross_revenue:"18",orders:"3"});
++    const missing=row({stat_time_day:current.to},{cost:"7",orders:"1"});
++    const partial=aggregatePerformance([good,missing],"product");
++    expect(partial.sourceRoiComplete).toBe(false);
++    expect(partial.totals).toMatchObject({spend:12,gmv:18,roi:1.5});
++    expect(aggregatePerformance([good],"product").sourceRoiComplete).toBe(true);
++    expect(aggregatePerformance([],"live").sourceRoiComplete).toBe(true);
++  });
++
++  it("tracks independent account source ROI completeness across shops and successful empty rows",async()=>{
++    const {client}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get") return {store_list:[{store_id:"81"},{store_id:"82"}]};
++      if(name==="report_integrated_get") return {list:[]};
++      const type=(args.filtering as {gmv_max_promotion_types:string[]}).gmv_max_promotion_types[0];
++      if(type==="LIVE" && (args.store_ids as string[])[0]==="82") return {list:[]};
++      const values=type==="PRODUCT"&&(args.store_ids as string[])[0]==="82"?{cost:"5",orders:"1"}:{cost:"4",gross_revenue:"12",orders:"2"};
++      return {list:[row({stat_time_day:current.from},values)]};
++    });
++    const result=await accountPerformance(client,"78",current,current);
++    expect(result.current.coverage).toEqual({ads:true,product:2,live:2,stores:2});
++    expect(result.current.sourceRoiComplete).toEqual({product:false,live:true});
++    expect(result.current.sources.product).toEqual({spend:9,gmv:12,orders:3});
++    expect(result.current.sources.live).toEqual({spend:4,gmv:12,orders:2});
++  });
++
++  it("Overview uses same Ads campaign IDs for both periods without changing Product/LIVE GMV scopes",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"81"}]};
++      const now=args.start_date===current.from;
++      if(name==="gmv_max_report_get"){
++        const type=(args.filtering as {gmv_max_promotion_types:string[]}).gmv_max_promotion_types[0];
++        return {list:[row({stat_time_day:args.start_date},type==="PRODUCT"?(now?{cost:6,gross_revenue:30,orders:3}:{cost:4,gross_revenue:20,orders:2}):(now?{cost:2,gross_revenue:8,orders:1}:{cost:1,gross_revenue:4,orders:1}))]};
++      }
++      const filters=args.filtering as {field_name:string;filter_value:string}[];
++      const scoped=filters.some(f=>f.field_name==="campaign_ids");
++      if(!scoped)return {list:[row({campaign_id:"11"},{campaign_name:"Same name",spend:30}),row({campaign_id:"99"},{campaign_name:"Same name",spend:0})]};
++      expect(filters.find(f=>f.field_name==="campaign_ids")?.filter_value).toBe('["11"]');
++      const day=(args.dimensions as string[]).includes("stat_time_day");
++      return {list:[row({campaign_id:"11",...(day?{stat_time_day:args.start_date}:{})},{spend:now?30:10,impressions:100,clicks:10,conversion:2})]};
++    });
++    const report=await accountPerformance(client,"7801",current,previous,"current-campaigns");
++    expect(report.adsComparisonBasis).toBe("current-campaigns");expect(report.adsCohortCount).toBe(1);
++    expect(report.current.totals).toEqual({spend:38,gmv:38,orders:4,roi:1});
++    expect(report.comparison.totals).toEqual({spend:15,gmv:24,orders:3,roi:1.6});
++    expect(report.current.sources.ads).toEqual({spend:30,gmv:null,orders:null});
++    expect(report.comparison.adsMetrics).toMatchObject({spend:10,clicks:10});
++    expect(report.current.days[0]?.values).toMatchObject({spend:38,gmv:38,adsSpend:30});
++    expect(report.comparison.days[0]?.values).toMatchObject({spend:null,adsSpend:null,gmv:24});
++    expect(calls.filter(c=>c.name==="report_integrated_get").length).toBe(4);
++    expect(calls.filter(c=>c.name==="report_integrated_get").every(c=>c.args.data_level==="AUCTION_CAMPAIGN")).toBe(true);
++    expect(calls.filter(c=>c.name==="gmv_max_report_get")).toHaveLength(4);
++  });
++  it("Overview exact empty campaign set is scoped zero, not an unavailable account fallback",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"81"}]};
++      if(name==="report_integrated_get")return {list:[]};
++      return {list:[row({stat_time_day:args.start_date},{cost:3,gross_revenue:6,orders:1})]};
++    });
++    const report=await accountPerformance(client,"7802",current,previous,"current-campaigns");
++    expect(report.adsCohortCount).toBe(0);expect(report.current.coverage.ads).toBe(true);
++    expect(report.current.sources.ads.spend).toBe(0);expect(report.comparison.sources.ads.spend).toBe(0);
++    expect(report.current.totals).toEqual({spend:6,gmv:12,orders:2,roi:2});
++    expect(calls.filter(c=>c.name==="report_integrated_get")).toHaveLength(1);
++  });
++  it("Overview failed current cohort lookup leaves Ads unknown and ROI unavailable, preserving readable GMV",async()=>{
++    const call=vi.fn(async(name:string,args:Args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"81"}]};
++      if(name==="report_integrated_get")throw new AppError("missing","TIKTOK_MCP_AUTH",502);
++      return {list:[row({stat_time_day:args.start_date},{cost:3,gross_revenue:6,orders:1})]};
++    });
++    const report=await accountPerformance({call} as unknown as TikTokMcp,"7803",current,previous,"current-campaigns");
++    expect(report.adsCohortCount).toBeNull();expect(report.current.coverage.ads).toBe(false);
++    expect(report.current.sources.ads.spend).toBeNull();expect(report.current.totals).toEqual({spend:null,gmv:12,orders:2,roi:null});
++    expect(report.comparison.totals).toEqual({spend:null,gmv:12,orders:2,roi:null});
++    expect(call.mock.calls.filter(c=>c[0]==="report_integrated_get")).toHaveLength(1);
++  });
++
++  it("Overview cohort refuses incomplete GMV spend even with successful source coverage",async()=>{
++    const {client}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"81"}]};
++      if(name==="report_integrated_get")return {list:[]};
++      const type=(args.filtering as {gmv_max_promotion_types:string[]}).gmv_max_promotion_types[0];
++      return {list:[row({stat_time_day:args.start_date},type==="PRODUCT"?{gross_revenue:6,orders:1}:{cost:3,gross_revenue:6,orders:1})]};
++    });
++    const report=await accountPerformance(client,"7804",current,previous,"current-campaigns");
++    expect(report.current.coverage).toEqual({ads:true,product:1,live:1,stores:1});
++    expect(report.current.totals).toEqual({spend:null,gmv:12,orders:2,roi:null});
++    expect(report.current.days[0]?.values.spend).toBeNull();
++  });
++
+@@ -250,0 +448,38 @@
++  it("classifies current campaign delivery from provider secondary status, not operation switch or spend",()=>{
++    expect(classifyAdsCampaignStatus("ENABLE","CAMPAIGN_STATUS_ENABLE")).toBe("active");
++    expect(classifyAdsCampaignStatus("ENABLE","CAMPAIGN_STATUS_BUDGET_EXCEED")).toBe("inactive");
++    expect(classifyAdsCampaignStatus("DISABLE","CAMPAIGN_STATUS_DISABLE")).toBe("inactive");
++    expect(classifyAdsCampaignStatus("ENABLE","CAMPAIGN_STATUS_AWAITING_RELEASE")).toBe("pending");
++    expect(classifyAdsCampaignStatus("ENABLE",null)).toBe("enabled_unknown");
++    expect(classifyAdsCampaignStatus("ENABLE","FUTURE_UNKNOWN")).toBe("enabled_unknown");
++    expect(classifyAdsCampaignStatus("DISABLE","CAMPAIGN_STATUS_ENABLE")).toBe("unknown");
++    expect(classifyAdsCampaignStatus(null,null)).toBe("unknown");
++  });
++  it("reads status only for exact visible campaign IDs under the selected advertiser",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      expect(name).toBe("campaign_get");expect(args.advertiser_id).toBe("78");
++      expect(args.fields).toEqual(["advertiser_id","campaign_id","operation_status","secondary_status"]);
++      expect(args.filtering).toEqual({campaign_ids:["71","72","73","74"],primary_status:"STATUS_ALL"});
++      return {list:[
++        {advertiser_id:"78",campaign_id:"71",operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_ENABLE"},
++        {advertiser_id:"78",campaign_id:"72",operation_status:"DISABLE",secondary_status:"CAMPAIGN_STATUS_DISABLE"},
++        {advertiser_id:"78",campaign_id:"73",operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_ADVERTISER_AUDIT"},
++      ],page_info:{total_page:1}};
++    });
++    const result=await adsCampaignStatuses(client,"78",["71","72","73","74"]);
++    expect(result.statuses.map(row=>row.status)).toEqual(["active","inactive","pending","unknown"]);
++    expect(result.incomplete).toBe(true);expect(result.checkedAt).toMatch(/Z$/);expect(calls).toHaveLength(1);
++  });
++  it("rejects unexpected advertiser or duplicate campaign metadata without false status",async()=>{
++    const wrong=fakeMcp(()=>({list:[{advertiser_id:"99",campaign_id:"71",operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_ENABLE"}]}));
++    expect((await adsCampaignStatuses(wrong.client,"78",["71"])).statuses[0]?.status).toBe("unknown");
++    const dup={advertiser_id:"78",campaign_id:"71",operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_ENABLE"};
++    const duplicate=fakeMcp(()=>({list:[dup,{...dup,secondary_status:"CAMPAIGN_STATUS_DISABLE"}]}));
++    expect((await adsCampaignStatuses(duplicate.client,"78",["71","72"])).statuses.map(row=>row.status)).toEqual(["unknown","unknown"]);
++  });
++  it("does not infer missing status when metadata request fails",async()=>{
++    const call=vi.fn(async()=>{throw new AppError("rate limit","TIKTOK_MCP_THROTTLED",429)});
++    const result=await adsCampaignStatuses({call} as unknown as TikTokMcp,"78",Array.from({length:31},(_,i)=>String(i+1)));
++    expect(call).toHaveBeenCalledTimes(1);expect(result.statuses.every(row=>row.status==="unknown")).toBe(true);
++    expect(result.checkedAt).toBeNull();expect(result.incomplete).toBe(true);
++  });
+@@ -284,0 +520,72 @@
++
++
++describe("single Product campaign creative breakdown",()=>{
++  it("scopes actual campaign and product, sums repeated post across disjoint products and keeps cards separate",async()=>{
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"513",store_name:"test"}]};
++      const dims=args.dimensions as string[];
++      expect(args.store_ids).toEqual(["513"]);
++      expect(args.filtering).toMatchObject({campaign_ids:["401"]});
++      if(dims.length===1&&dims[0]==="campaign_id")return {list:[row({campaign_id:"401"},{cost:13,orders:4,gross_revenue:20})]};
++      if(dims.length===2)return {list:[row({campaign_id:"401",item_group_id:"101"},{cost:7,orders:3,gross_revenue:20}),row({campaign_id:"401",item_group_id:"102"},{cost:6,orders:1,gross_revenue:0})]};
++      if((args.filtering as Args).item_group_ids instanceof Array && ((args.filtering as Args).item_group_ids as string[])[0]==="101")return {list:[row({item_id:"9000000000000000002"},{tt_account_name:"Creator",shop_content_type:"VIDEO",cost:5,orders:2,gross_revenue:20,product_clicks:5,ad_conversion_rate:21.48}),row({item_id:"0"},{shop_content_type:"PRODUCT_CARD",cost:2,orders:1,gross_revenue:0})]};
++      return {list:[row({item_id:"9000000000000000002"},{tt_account_name:"Creator",shop_content_type:"VIDEO",cost:1,orders:1,gross_revenue:0,product_clicks:10,ad_conversion_rate:12.7}),row({item_id:"9000000000000000003"},{shop_content_type:"VIDEO",cost:5,orders:0,gross_revenue:0,product_clicks:20,ad_conversion_rate:21.48})]};
++    });
++    const d=await productCampaignCreatives(client,{advertiserId:"942",storeId:"513"},current,"401");
++    expect(d).toMatchObject({status:"complete",checkedPairs:2,totalPairs:2,productCard:{spend:2,gmv:0,orders:1,roi:0},creatives:[{id:"9000000000000000002",name:"Creator",productCount:2,values:{spend:6,gmv:20,orders:3,adConversionRate:null}},{id:"9000000000000000003",values:{spend:5,gmv:0,roi:0,adConversionRate:21.48}}]});
++    expect(calls.filter(c=>c.name==="gmv_max_report_get")).toHaveLength(4);
++  });
++  it("refuses campaign mismatch and flags duplicate or missing fields instead of silently creating zero",async()=>{
++    const {client}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"513",store_name:"test"}]};
++      const dims=args.dimensions as string[];
++      if(dims[0]==="campaign_id"&&dims.length===1)return {list:[row({campaign_id:"401"},{cost:4,orders:2,gross_revenue:5})]};
++      if(dims.length===2)return {list:[row({campaign_id:"401",item_group_id:"101"},{cost:4,orders:2,gross_revenue:5})]};
++      const item=row({item_id:"9000000000000000002"},{tt_account_name:"Creator",shop_content_type:"VIDEO",cost:4,orders:2});
++      return {list:[item,item]};
++    });
++    const d=await productCampaignCreatives(client,{advertiserId:"943",storeId:"513"},current,"401");
++    expect(d.status).toBe("partial");
++    expect(d.creatives).toHaveLength(1);
++    expect(d.creatives[0].values).toMatchObject({spend:4,gmv:null,roi:null});
++    await expect(productCampaignCreatives(client,{advertiserId:"943",storeId:"513"},current,"999")).rejects.toThrow("TikTok");
++  });
++});
++
++
++describe("representative Product covers",()=>{
++  it("never uses a different catalog item's cover and skips catalog without identities",async()=>{
++    const item="9000000000000000002";
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"513",store_name:"test",store_authorized_bc_id:"511"}]};
++      if(name==="gmv_max_identity_get")return {identity_list:[]};
++      throw new Error("unexpected catalog request");
++    });
++    const out=await productRepresentativeCovers(client,{advertiserId:"945",storeId:"513"},[item],AbortSignal.timeout(1000));
++    expect(out).toEqual({clips:[{id:item,cover:null}]});
++    expect(calls.some(c=>c.name==="gmv_max_video_get")).toBe(false);
++    const fake=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"513",store_name:"test",store_authorized_bc_id:"511"}]};
++      if(name==="gmv_max_identity_get")return {identity_list:[{identity_info:{identity_id:"123",identity_type:"TT_USER"}}]};
++      expect(args.keyword).toBe(item);
++      return {item_list:[{item_id:"9000000000000000003",cover_url:"https://example.invalid/other.jpg"}]};
++    });
++    expect(await productRepresentativeCovers(fake.client,{advertiserId:"946",storeId:"513"},[item],AbortSignal.timeout(1000))).toEqual({clips:[{id:item,cover:null}]});
++  });
++});
++
++describe("bounded Product cover fallback",()=>{
++  it("uses reported product IDs only on an exact-keyword fallback; metadata from exact matched ID",async()=>{
++    const item="9000000000000000002";
++    const {client,calls}=fakeMcp((name,args)=>{
++      if(name==="gmv_max_store_list_get")return {store_list:[{store_id:"513",store_name:"test",store_authorized_bc_id:"511"}]};
++      if(name==="gmv_max_identity_get")return {identity_list:[{identity_info:{identity_id:"123",identity_type:"TT_USER"}}]};
++      expect(args.keyword).toBe(item);
++      if(!args.spu_id_list)return {item_list:[{item_id:"9000000000000000003",identity_info:{display_name:"wrong"}}]};
++      expect(args.spu_id_list).toEqual(["101"]);
++      return {item_list:[{item_id:item,identity_info:{display_name:"verified exact"}}]};
++    });
++    expect(await productRepresentativeCovers(client,{advertiserId:"947",storeId:"513"},[item],AbortSignal.timeout(1000),["101"])).toEqual({clips:[{id:item,cover:null,creatorName:"verified exact"}]});
++    expect(calls.filter(c=>c.name==="gmv_max_video_get")).toHaveLength(2);
++  });
++});
+--- a/src/services/performance.service.ts
++++ b/src/services/performance.service.ts
+@@ -179 +179,9 @@
+-async function dailyRows(client: TikTokMcp, scope: Scope, section: Section, range: DateRange, includeLiveViews: boolean, productAtStore = false) {
++const adsShopDailyFields={revenue:"total_onsite_shopping_value",purchase:"onsite_shopping"} as const;
++// Optional commerce metrics must not take down the existing report when TikTok explicitly rejects a metric.
++async function optionalCommerce<T>(enabled:boolean,load:(expanded:boolean)=>Promise<T>):Promise<T>{
++  try{return await load(enabled);}catch(error){
++    if(enabled&&error instanceof AppError&&error.code==="TIKTOK_MCP_QUERY")return load(false);
++    throw error;
++  }
++}
++async function dailyRows(client: TikTokMcp, scope: Scope, section: Section, range: DateRange, includeLiveViews: boolean, productAtStore = false, includeAdsCommerce=false) {
+@@ -186 +194 @@
+-      rows.push(...await allPages(client, "report_integrated_get", {
++      const reported=await optionalCommerce(includeAdsCommerce,expanded=>allPages(client, "report_integrated_get", {
+@@ -189 +197 @@
+-        dimensions: ["advertiser_id", "stat_time_day"], metrics,
++        dimensions: ["advertiser_id", "stat_time_day"], metrics: expanded?[...metrics,...Object.values(adsShopDailyFields)]:metrics,
+@@ -190,0 +199,3 @@
++      // Commerce metrics must belong to the exact requested advertiser, not a different row/grain.
++      rows.push(...reported.map(row=>includeAdsCommerce&&identifier(row.dimensions.advertiser_id)!==scope.advertiserId?
++        {...row,metrics:{...row.metrics,[adsShopDailyFields.revenue]:undefined,[adsShopDailyFields.purchase]:undefined}}:row));
+@@ -215 +226,17 @@
+-export function aggregatePerformance(rows: ReportRow[], section: Section) {
++/** An empty successful report means no activity; every returned row must carry both metrics. */
++function completeGmvRoiRows(rows: ReportRow[]) {
++  return rows.every(row => number(row.metrics.cost)!==null && number(row.metrics.gross_revenue)!==null);
++}
++
++function adsShopPeriodValues(rows:ReportRow[]):Values{
++  // At advertiser/day grain the provider should return one row per date. Never sum duplicated or missing commerce rows.
++  const dates=new Set(rows.map(row=>label(row.dimensions.stat_time_day).slice(0,10)));
++  const field=(metric:string):number|null=>{
++    if(!rows.length||dates.size!==rows.length)return null;
++    const values=rows.map(row=>number(row.metrics[metric]));
++    return values.some(v=>v===null)?null:values.reduce<number>((total,v)=>total+(v??0),0);
++  };
++  const revenue=field(adsShopDailyFields.revenue),purchase=field(adsShopDailyFields.purchase),spend=field("spend");
++  return {revenue,purchase,roas:revenue!==null&&spend!==null&&spend>0?revenue/spend:null};
++}
++export function aggregatePerformance(rows: ReportRow[], section: Section, includeAdsCommerce=false) {
+@@ -216,0 +244 @@
++  const commerceDays=new Map<string,ReportRow[]>();
+@@ -228,0 +257 @@
++    if(section==="ads"&&includeAdsCommerce){const list=commerceDays.get(date)??[];list.push({dimensions,metrics});commerceDays.set(date,list);}
+@@ -231,2 +260,74 @@
+-    .map(([date, values]) => ({ date, values: ratios(values, section) }));
+-  return { days, totals: ratios(totals, section) };
++    .map(([date, values]) => ({ date, values: {...ratios(values, section),...(section==="ads"&&includeAdsCommerce?adsShopPeriodValues(commerceDays.get(date)??[]):{})} }));
++  return { days, totals: {...ratios(totals, section),...(section==="ads"&&includeAdsCommerce?adsShopPeriodValues(rows):{})}, ...(section==="ads"?{}:{sourceRoiComplete:completeGmvRoiRows(rows)}) };
++}
++
++export const adsComparisonCohortLimit=120;
++/** Exact campaign/day grain for a same-current-campaign comparison; never use names as IDs. */
++async function adsCohortRows(client:TikTokMcp,advertiserId:string,range:DateRange,ids:string[],includeCommerce:boolean,daily:boolean){
++  const rows:ReportRow[]=[];
++  const seen=new Set<string>();
++  let commerceSupported=includeCommerce;
++  const base=Object.values(providerMetrics.ads);
++  for(let start=0;start<ids.length;start+=30){
++    const chunk=ids.slice(start,start+30),allowed=new Set(chunk);
++    for(const window of daily?dateWindows(range,30):[range]){
++      const reported=await optionalCommerce(includeCommerce,async expanded=>{
++        const result=await allPages(client,"report_integrated_get",{
++          advertiser_id:advertiserId,...rangeParams(window),report_type:"BASIC",service_type:"AUCTION",data_level:"AUCTION_CAMPAIGN",
++          dimensions:daily?["campaign_id","stat_time_day"]:["campaign_id"],metrics:expanded?[...base,...Object.values(adsShopDailyFields)]:base,
++          filtering:[{field_name:"campaign_ids",filter_type:"IN",filter_value:JSON.stringify(chunk)},
++            {field_name:"campaign_status",filter_type:"IN",filter_value:'["STATUS_ALL"]'}],
++        });
++        if(includeCommerce&&!expanded)commerceSupported=false;
++        return result;
++      });
++      for(const row of reported){
++        const id=identifier(row.dimensions.campaign_id),date=label(row.dimensions.stat_time_day).slice(0,10),key=daily?id+":"+date:id;
++        if(!allowed.has(id)||(daily&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<window.from||date>window.to))||seen.has(key)||
++          (row.dimensions.advertiser_id!==undefined&&identifier(row.dimensions.advertiser_id)!==advertiserId))throw upstreamShape();
++        seen.add(key);rows.push(row);
++      }
++    }
++  }
++  return {rows,commerceSupported};
++}
++function strictAdsCohortValues(rows:ReportRow[],includeCommerce:boolean,commerceSupported:boolean,emptyVerified:boolean):Values{
++  const strict=(metric:string,allowEmpty=true):number|null=>{
++    if(!rows.length)return emptyVerified&&allowEmpty?0:null;
++    const values=rows.map(row=>number(row.metrics[metric]));
++    return values.some(value=>value===null)?null:values.reduce<number>((sum,value)=>sum+(value??0),0);
++  };
++  const values:Values=Object.fromEntries(Object.entries(providerMetrics.ads).map(([key,metric])=>[key,strict(metric)]));
++  if(includeCommerce){
++    values.revenue=commerceSupported?strict(adsShopDailyFields.revenue,commerceSupported):null;
++    values.purchase=commerceSupported?strict(adsShopDailyFields.purchase,commerceSupported):null;
++    values.roas=values.revenue!==null&&values.spend!==null&&values.spend>0?values.revenue/values.spend:null;
++  }
++  return ratios(values,"ads");
++}
++function aggregateAdsCohortDays({rows,commerceSupported}:{rows:ReportRow[];commerceSupported:boolean},includeCommerce:boolean){
++  const groups=new Map<string,ReportRow[]>();
++  for(const row of rows){const date=label(row.dimensions.stat_time_day).slice(0,10);const list=groups.get(date)??[];list.push(row);groups.set(date,list);}
++  return [...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([date,day])=>({date,values:strictAdsCohortValues(day,includeCommerce,commerceSupported,false)}));
++}
++export async function adsCohortPerformance(client:TikTokMcp,advertiserId:string,current:DateRange,comparison:DateRange,requested:string[],includeCommerce:boolean){
++  const ids=[...new Set(requested)].sort();
++  if(!ids.length||ids.length>adsComparisonCohortLimit||ids.some(id=>!identifier(id)))throw new ValidationError("ชุดแคมเปญเปรียบเทียบไม่ถูกต้อง");
++  // Match the native campaign total exactly at period/campaign grain; chart uses bounded daily
++  // rows for the same IDs. Do not sum rounded daily cents into the headline period totals.
++  const first=adsCohortRows(client,advertiserId,current,ids,includeCommerce,false);
++  const [now,before,trend]=await Promise.all([
++    first,
++    current.from===comparison.from&&current.to===comparison.to?first:adsCohortRows(client,advertiserId,comparison,ids,includeCommerce,false),
++    adsCohortRows(client,advertiserId,current,ids,includeCommerce,true),
++  ]);
++  // Each selected ID was observed with current-period activity by the campaign table.
++  // A missing whole current campaign cannot be accepted as zero or a complete current total.
++  const currentReturned=new Set(now.rows.map(row=>identifier(row.dimensions.campaign_id)));
++  const trendReturned=new Set(trend.rows.map(row=>identifier(row.dimensions.campaign_id)));
++  if(ids.some(id=>!currentReturned.has(id)||!trendReturned.has(id)))throw upstreamShape();
++  return {
++    current:{totals:strictAdsCohortValues(now.rows,includeCommerce,now.commerceSupported,false),days:aggregateAdsCohortDays(trend,includeCommerce)},
++    comparison:{totals:strictAdsCohortValues(before.rows,includeCommerce,before.commerceSupported,true),days:[]},
++    cohortCount:ids.length,fetchedAt:new Date().toISOString(),
++  };
+@@ -236 +337 @@
+-  client: TikTokMcp, scope: Scope, section: Section, current: DateRange, comparison: DateRange, includeLiveViews = true, productAtStore = false,
++  client: TikTokMcp, scope: Scope, section: Section, current: DateRange, comparison: DateRange, includeLiveViews = true, productAtStore = false, includeAdsCommerce=false,
+@@ -239 +340 @@
+-  const first = dailyRows(client, scope, section, current, includeLiveViews, productAtStore);
++  const first = dailyRows(client, scope, section, current, includeLiveViews, productAtStore,includeAdsCommerce);
+@@ -243 +344 @@
+-      ? first : dailyRows(client, scope, section, comparison, includeLiveViews, productAtStore),
++      ? first : dailyRows(client, scope, section, comparison, includeLiveViews, productAtStore,includeAdsCommerce),
+@@ -246,2 +347,2 @@
+-    current: aggregatePerformance(currentRows, section),
+-    comparison: aggregatePerformance(compareRows, section),
++    current: aggregatePerformance(currentRows, section,includeAdsCommerce),
++    comparison: aggregatePerformance(compareRows, section,includeAdsCommerce),
+@@ -531,2 +632,3 @@
+-function shopCommerceValues(raw: Input): Values {
+-  const values=readValues(raw,shopCommerceFields);
++const commerceFields=(includeRevenue:boolean)=>includeRevenue?{...shopCommerceFields,revenue:adsShopDailyFields.revenue}:shopCommerceFields;
++function shopCommerceValues(raw: Input,includeRevenue=false): Values {
++  const values=readValues(raw,commerceFields(includeRevenue));
+@@ -565,2 +667,2 @@
+-export async function adsCampaignPerformance(client: TikTokMcp, advertiserId: string, range: DateRange) {
+-  const rows = await allPages(client, "report_integrated_get", {
++export async function adsCampaignPerformance(client: TikTokMcp, advertiserId: string, range: DateRange,includeRevenue=false) {
++  const rows = await optionalCommerce(includeRevenue,expanded=>allPages(client, "report_integrated_get", {
+@@ -569 +671 @@
+-    metrics: ["campaign_name", "objective_type", "reach", ...Object.values(upperMetrics), ...Object.values(shopCommerceFields)],
++    metrics: ["campaign_name", "objective_type", "reach", ...Object.values(upperMetrics), ...Object.values(commerceFields(expanded))],
+@@ -571 +673 @@
+-  });
++  }));
+@@ -578 +680 @@
+-      upperFunnel: upperObjectives.has(objective), values: { ...upperRatios(values), ...shopCommerceValues(row.metrics) } }];
++      upperFunnel: upperObjectives.has(objective), values: { ...upperRatios(values), ...shopCommerceValues(row.metrics,includeRevenue) } }];
+@@ -581,0 +684,60 @@
++}
++
++type AdsCampaignStatusKind="active"|"inactive"|"pending"|"enabled_unknown"|"unknown";
++const inactiveCampaignSecondary=new Set([
++  "CAMPAIGN_STATUS_DELETE","CAMPAIGN_STATUS_DISABLE","CAMPAIGN_STATUS_BUDGET_EXCEED",
++  "CAMPAIGN_STATUS_ADVERTISER_AUDIT_DENY","ADVERTISER_ACCOUNT_PUNISH","CAMPAIGN_STATUS_REVIEW_DISAPPROVED",
++  "CAMPAIGN_STATUS_AD_UNAVAILABLE","CAMPAIGN_STATUS_TTS_TT_ASSET_UNAVAILABLE","CAMPAIGN_STATUS_TTS_TT_IDENTITY_UNAVAILABLE",
++  "CAMPAIGN_STATUS_TIKTOK_SHOP_UNAVAILABLE","CAMPAIGN_STATUS_PRODUCT_UNAVAILABLE","CAMPAIGN_STATUS_LIVE_GMV_MAX_AUTHORIZATION_CANCEL",
++  "CAMPAIGN_STATUS_PRODUCT_GMV_MAX_AUTHORIZATION_CANCEL","CAMPAIGN_STATUS_IDENTITY_USED_BY_LIVE_GMV_MAX",
++  "CAMPAIGN_STATUS_PRODUCT_USED_BY_PRODUCT_GMV_MAX","CAMPAIGN_STATUS_IDENTITY_USED_BY_GMV_MAX_AD",
++]);
++const pendingCampaignSecondary=new Set(["CAMPAIGN_STATUS_ADVERTISER_AUDIT","ADVERTISER_CONTRACT_PENDING","CAMPAIGN_STATUS_AWAITING_RELEASE"]);
++function statusText(value:unknown):string|null{
++  return typeof value==="string"&&/^[A-Z0-9_]{1,96}$/.test(value)?value:null;
++}
++/** Provider campaign secondary status, not historical spend or the switch alone. */
++export function classifyAdsCampaignStatus(operation:string|null,secondary:string|null):AdsCampaignStatusKind{
++  if(operation==="DISABLE"||operation==="DELETE")return secondary==="CAMPAIGN_STATUS_ENABLE"?"unknown":"inactive";
++  if(secondary==="CAMPAIGN_STATUS_ENABLE")return operation==="ENABLE"?"active":"unknown";
++  if(secondary&&inactiveCampaignSecondary.has(secondary))return "inactive";
++  if(secondary&&pendingCampaignSecondary.has(secondary))return "pending";
++  return operation==="ENABLE"?"enabled_unknown":"unknown";
++}
++export const adsCampaignStatusLimit=120;
++export async function adsCampaignStatuses(client:TikTokMcp,advertiserId:string,requested:string[]){
++  const ids=[...new Set(requested)];
++  if(!ids.length||ids.length>adsCampaignStatusLimit||ids.some(id=>!identifier(id)))throw new ValidationError("จำนวนแคมเปญที่ตรวจสถานะไม่ถูกต้อง");
++  const found=new Map<string,{id:string;status:AdsCampaignStatusKind;operationStatus:string|null;secondaryStatus:string|null}>();
++  let failed=false;
++  // One request per at most 30 exact IDs. Never enumerate other advertisers/campaigns.
++  for(let start=0;start<ids.length;start+=30){
++    const chunk=ids.slice(start,start+30),allowed=new Set(chunk);
++    try{
++      const read=(all:boolean)=>client.call("campaign_get",{advertiser_id:advertiserId,filtering:{campaign_ids:chunk,...(all?{primary_status:"STATUS_ALL"}:{})},
++        fields:["advertiser_id","campaign_id","operation_status","secondary_status"],page:1,page_size:100});
++      let data:Input;
++      try{data=await read(true);}catch(error){
++        if(error instanceof AppError&&error.code==="TIKTOK_MCP_QUERY")data=await read(false);
++        else throw error;
++      }
++      // Do not use an unexpected result set, a different advertiser, or an apparently paginated response.
++      const rows=records(data,"list"),pages=number(asObject(data.page_info).total_page);
++      if((data.advertiser_id!==undefined&&identifier(data.advertiser_id)!==advertiserId)||rows.length>chunk.length||(pages!==null&&pages>1)||
++        rows.some(row=>identifier(row.advertiser_id)!==advertiserId||!allowed.has(identifier(row.campaign_id)))){failed=true;continue;}
++      const seen=new Set<string>(),duplicates=new Set<string>();
++      for(const row of rows){
++        const id=identifier(row.campaign_id);
++        if(seen.has(id)){duplicates.add(id);found.delete(id);failed=true;continue;}seen.add(id);
++        if(duplicates.has(id))continue;
++        const operationStatus=statusText(row.operation_status),secondaryStatus=statusText(row.secondary_status);
++        const status=classifyAdsCampaignStatus(operationStatus,secondaryStatus);
++        found.set(id,{id,status,operationStatus,secondaryStatus});
++      }
++    }catch(error){if(!(error instanceof AppError))throw error;failed=true;
++      // A throttled or denied request is not a reason to call more chunks.
++      if(["TIKTOK_MCP_THROTTLED","TIKTOK_MCP_AUTH","TIKTOK_MCP_ERROR","TIKTOK_MCP_TEMPORARY"].includes(error.code))break;
++    }
++  }
++  const statuses=ids.map(id=>found.get(id)??{id,status:"unknown" as const,operationStatus:null,secondaryStatus:null});
++  return {statuses,checkedAt:found.size?new Date().toISOString():null,incomplete:failed||found.size!==ids.length||statuses.some(row=>row.status==="unknown")};
+@@ -610 +772 @@
+-  material: "VIDEO" | "IMAGE" | "INSTANT_PAGE", campaignId?: string, coverMode?: "none" | "only",
++  material: "VIDEO" | "IMAGE" | "INSTANT_PAGE", campaignId?: string, coverMode?: "none" | "only",includeRevenue=false,
+@@ -635 +797 @@
+-      values: { ...upperRatios(values), ...shopCommerceValues({}) } });
++      values: { ...upperRatios(values), ...shopCommerceValues({},includeRevenue) } });
+@@ -639 +801 @@
+-  const commerce = creatives.size && coverMode !== "only" ? (isVideo
++  const commerce = creatives.size && coverMode !== "only" ? optionalCommerce(includeRevenue,expanded=>(isVideo
+@@ -642 +804 @@
+-        data_level:"AUCTION_AD",dimensions:["video_material_id"],metrics:Object.values(shopCommerceFields),
++        data_level:"AUCTION_AD",dimensions:["video_material_id"],metrics:Object.values(commerceFields(expanded)),
+@@ -646 +808 @@
+-        ...params,report_type:"ADVERTISER",metrics_fields:["spend",...Object.values(shopCommerceFields)],
++        ...params,report_type:"ADVERTISER",metrics_fields:["spend",...Object.values(commerceFields(expanded))],
+@@ -650 +812 @@
+-  ).then(rows=>{
++  )).then(rows=>{
+@@ -653 +815 @@
+-      confirmed.set(id,confirmed.has(id)?null:shopCommerceValues(metrics));
++      confirmed.set(id,confirmed.has(id)?null:shopCommerceValues(metrics,includeRevenue));
+@@ -746,0 +909,99 @@
++
++/** A single click requests a single campaign, at provider product/item grain.
++ * Never substitutes account-level creative analytics. Product cards are separate. */
++export async function productCampaignCreatives(client: TikTokMcp, scope: Scope, range: DateRange, campaignId: string) {
++  await checkStore(client, scope);
++  const base=gmvParams(scope,range);
++  const fields={gmv:"gross_revenue",spend:"cost",orders:"orders"};
++  const started=Date.now();
++  let partial=false;
++  const reasons=new Set<string>();
++  async function bounded(params: Input, limit=5) {
++    const result: ReportRow[]=[];
++    for(let page=1;page<=limit;page++){
++      if(Date.now()-started>75_000)return {rows:result,complete:false,reason:"time_limit" as const};
++      const data=await client.call("gmv_max_report_get",{...base,...params,page,page_size:pageSize});
++      const rows=records(data,"list");
++      for(const row of rows){
++        if(!row.metrics || !Object.keys(asObject(row.dimensions)).length)throw upstreamShape();
++        result.push({dimensions:asObject(row.dimensions),metrics:asObject(row.metrics)});
++      }
++      const info=asObject(data.page_info), total=number(info.total_page);
++      if(total!==null?page>=total:rows.length<(number(info.page_size)??pageSize))return {rows:result,complete:true,reason:null};
++    }
++    return {rows:result,complete:false,reason:"page_limit" as const};
++  }
++  const campaigns=await bounded({dimensions:["campaign_id"],metrics:Object.values(fields),
++    filtering:{campaign_ids:[campaignId],gmv_max_promotion_types:["PRODUCT"],campaign_statuses:["STATUS_ALL"]}});
++  const matches=campaigns.rows.filter(r=>identifier(r.dimensions.campaign_id)===campaignId);
++  if(!campaigns.complete||matches.length!==1||campaigns.rows.length!==1)
++    throw new AppError("TikTok ไม่ยืนยันแคมเปญ Product ในร้านและช่วงที่เลือก","PRODUCT_CAMPAIGN_UNVERIFIED",422);
++  const pairs=await bounded({dimensions:["campaign_id","item_group_id"],metrics:Object.values(fields),
++    filtering:{campaign_ids:[campaignId]}});
++  partial=!pairs.complete;if(pairs.reason)reasons.add(pairs.reason);
++  const products=new Map<string,Input>();
++  for(const row of pairs.rows){
++    const product=identifier(row.dimensions.item_group_id);
++    if(identifier(row.dimensions.campaign_id)!==campaignId||!product||products.has(product)){partial=true;reasons.add("invalid_or_duplicate_row");continue;}
++    products.set(product,row.metrics);
++  }
++  const productRows=[...products.entries()].filter(([,m])=>Object.values(fields).some(key=>number(m[key])!==0));
++  const groups=new Map<string,{names:Set<string>;rows:Input[];products:Set<string>}>();
++  const cardRows:Input[]=[];
++  let checkedPairs=0;
++  const queue=productRows.slice(0,12);
++  if(queue.length<productRows.length){partial=true;reasons.add("product_limit");}
++  function total(rows:Input[]):Values {
++    return Object.fromEntries(Object.entries(fields).map(([key,field])=>{
++      const vals=rows.map(m=>number(m[field]));
++      return [key,vals.length&&vals.every(v=>v!==null)?vals.reduce<number>((sum,v)=>sum+(v??0),0):null];
++    }));
++  }
++  function reconciles(a:Values,b:Values){
++    return Object.keys(fields).every(k=>a[k]!=null&&b[k]!=null&&Math.abs(a[k]!-b[k]!)<(k==="orders"?0.001:0.05));
++  }
++  if(!reconciles(total([...products.values()]),readValues(matches[0].metrics,fields))){partial=true;reasons.add("campaign_product_mismatch");}
++  await Promise.all(Array.from({length:Math.min(2,queue.length)},async()=>{
++    for(let pair=queue.shift();pair;pair=queue.shift()){
++      const [product,expected]=pair;
++      let reply:Awaited<ReturnType<typeof bounded>>;
++      try{
++        reply=await bounded({dimensions:["item_id"],metrics:["tt_account_name","shop_content_type","product_clicks","ad_conversion_rate",...Object.values(fields)],
++          filtering:{campaign_ids:[campaignId],item_group_ids:[product]},sort_field:"cost",sort_type:"DESC"});
++      }catch(error){if(!(error instanceof AppError))throw error;partial=true;reasons.add("request_error");continue;}
++      if(reply.complete)checkedPairs++;
++      if(!reply.complete||!reply.rows.length){partial=true;reasons.add(reply.reason??"no_rows");}
++      const seen=new Set<string>(), accepted:Input[]=[];
++      for(const row of reply.rows){
++        const kind=label(row.metrics.shop_content_type).toUpperCase();
++        const id=identifier(row.dimensions.item_id);
++        const key=kind==="PRODUCT_CARD"?"card":id;
++        if(!key||seen.has(key)){partial=true;reasons.add("invalid_or_duplicate_row");continue;}
++        seen.add(key);
++        if(kind==="PRODUCT_CARD"){cardRows.push(row.metrics);accepted.push(row.metrics);continue;}
++        if(kind!=="VIDEO"||id==="0"){partial=true;reasons.add("unsupported_content");continue;}
++        const item=groups.get(id)??{names:new Set<string>(),rows:[],products:new Set<string>()};
++        const name=creatorName(row.metrics.tt_account_name);
++        if(name)item.names.add(name);
++        item.rows.push(row.metrics);item.products.add(product);groups.set(id,item);
++        accepted.push(row.metrics);
++      }
++      if(!reconciles(total(accepted),readValues(expected,fields))){partial=true;reasons.add("creative_product_mismatch");}
++    }
++  }));
++  // TikTok returns ad_conversion_rate as percentage points (official API example 21.48).
++  // SKU orders mix organic and paid orders: they are NOT the numerator of paid CVR.
++  // For repeated video IDs across multiple products, exact aggregated paid conversions are not exposed.
++  // Preserve unknown rather than average rounded per-product percentages.
++  function directCvr(rows:Input[]):number|null{
++    if(rows.length!==1)return null;
++    const clicks=number(rows[0].product_clicks),rate=number(rows[0].ad_conversion_rate);
++    return clicks!=null&&clicks>0&&rate!=null&&rate>=0?rate:null;
++  }
++  const creatives=[...groups.entries()].map(([id,group])=>({id,name:group.names.size===1?[...group.names][0]:id,
++    productCount:group.products.size,productIds:[...group.products].sort(),values:{...ratios(total(group.rows),"product"),adConversionRate:directCvr(group.rows)} as Values}))
++    .sort((a,b)=>(b.values.spend??-1)-(a.values.spend??-1)||a.id.localeCompare(b.id));
++  return {campaignId,status:partial?"partial" as const:"complete" as const,checkedPairs,totalPairs:productRows.length,reasons:[...reasons],
++    creatives,productCard:cardRows.length?ratios(total(cardRows),"product"):null};
++}
++
+@@ -768 +1029,3 @@
+-async function accountPeriod(client: TikTokMcp, advertiserId: string, stores: StoreOption[], range: DateRange) {
++type AdsPeriodOverride={totals:Values;days:ReportDay[];dailyAvailable?:boolean};
++export type AdsComparisonBasis="current-campaigns"|"all-account";
++async function accountPeriod(client: TikTokMcp, advertiserId: string, stores: StoreOption[], range: DateRange,adsOverride?:AdsPeriodOverride|null) {
+@@ -773,0 +1037 @@
++    if(adsOverride!==undefined)return adsOverride&&typeof adsOverride.totals.spend==="number"&&Number.isFinite(adsOverride.totals.spend)?{spend:adsOverride.totals.spend,gmv:null,orders:null}:null;
+@@ -805 +1069 @@
+-  const spend=consolidate([...(adsTotals?[adsTotals]:[]),productTotals,liveTotals]).spend;
++  const readableSpend=consolidate([...(adsTotals?[adsTotals]:[]),productTotals,liveTotals]).spend;
+@@ -808,0 +1073,5 @@
++  const sourceRoiComplete={product:coverage.stores>0&&coverage.product===coverage.stores&&completeGmvRoiRows(productDaily),live:coverage.stores>0&&coverage.live===coverage.stores&&completeGmvRoiRows(liveDaily)};
++  const cohortMode=adsOverride!==undefined;
++  const gmvSpendComplete=coverage.product===coverage.stores&&coverage.live===coverage.stores&&[...productDaily,...liveDaily].every(row=>number(row.metrics.cost)!==null);
++  const spend=cohortMode&&(!complete||!gmvSpendComplete)?null:readableSpend;
++  const combinedRoiComplete=complete&&(!cohortMode||(coverage.stores>0&&sourceRoiComplete.product&&sourceRoiComplete.live));
+@@ -820 +1089,2 @@
+-  const dates=[...new Set([...dailyAdMap.keys(),...dailyProductMap.keys(),...dailyLiveMap.keys()])].sort();
++  const overrideDaily=new Map(adsOverride?.days.map(row=>[row.date,row.values])??[]);
++  const dates=[...new Set([...dailyAdMap.keys(),...overrideDaily.keys(),...dailyProductMap.keys(),...dailyLiveMap.keys()])].sort();
+@@ -823 +1093,4 @@
+-    const av=adsValues(a),pv=p.length?totalsFrom(p,fields):{spend:null,gmv:null,orders:null},lv=l.length?totalsFrom(l,fields):{spend:null,gmv:null,orders:null};
++    // A successful exact cohort query with no rows for an individual day has no Ads
++    // activity for that day; a returned row with missing Cost stays unknown.
++    const av=cohortMode?(adsOverride&&adsOverride.dailyAvailable!==false?(overrideDaily.get(date)??{spend:0,impressions:0,clicks:0,conversions:0,ctr:null,cpc:null}):{}):adsValues(a);
++    const pv=p.length?totalsFrom(p,fields):{spend:null,gmv:null,orders:null},lv=l.length?totalsFrom(l,fields):{spend:null,gmv:null,orders:null};
+@@ -826 +1099,2 @@
+-    return {date,values:{spend:complete?dailySpend:null,gmv:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.gmv:null,orders:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.orders:null,roi:complete&&dailySpend!==null&&dailySpend>0&&g.gmv!==null?g.gmv/dailySpend:null,adsSpend:av.spend??null,impressions:av.impressions??null,clicks:av.clicks??null,conversions:av.conversions??null,ctr:av.ctr??null,cpc:av.cpc??null}};
++    const dailySpendComplete=complete&&(!cohortMode||(av.spend!=null&&[...p,...l].every(row=>number(row.metrics.cost)!==null)));
++    return {date,values:{spend:dailySpendComplete?dailySpend:null,gmv:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.gmv:null,orders:coverage.product===coverage.stores&&coverage.live===coverage.stores?g.orders:null,roi:combinedRoiComplete&&dailySpendComplete&&dailySpend!==null&&dailySpend>0&&g.gmv!==null?g.gmv/dailySpend:null,adsSpend:av.spend??null,impressions:av.impressions??null,clicks:av.clicks??null,conversions:av.conversions??null,ctr:av.ctr??null,cpc:av.cpc??null}};
+@@ -828,4 +1102,4 @@
+-  return {totals:{spend,gmv:sales.gmv,orders:sales.orders,roi:complete&&spend!==null&&spend>0&&sales.gmv!==null?sales.gmv/spend:null},sources:{ads:adsTotals??totalsFrom([],{}),product:productTotals,live:liveTotals},coverage,days,adsMetrics:adsValues(dailyAds)};
+-}
+-
+-export async function accountPerformance(client: TikTokMcp, advertiserId: string, current: DateRange, comparison: DateRange) {
++  return {totals:{spend,gmv:sales.gmv,orders:sales.orders,roi:combinedRoiComplete&&spend!==null&&spend>0&&sales.gmv!==null?sales.gmv/spend:null},sources:{ads:adsTotals??totalsFrom([],{}),product:productTotals,live:liveTotals},coverage,sourceRoiComplete,days,adsMetrics:cohortMode?(adsOverride?.totals??{}):adsValues(dailyAds)};
++}
++
++export async function accountPerformance(client: TikTokMcp, advertiserId: string, current: DateRange, comparison: DateRange,adsComparisonBasis:AdsComparisonBasis="all-account") {
+@@ -833 +1107,19 @@
+-  const main = accountPeriod(client, advertiserId, stores, current);
++  let adsNow:AdsPeriodOverride|null|undefined,adsBefore:AdsPeriodOverride|null|undefined;
++  let adsCohortCount:number|null=null;
++  if(adsComparisonBasis==="current-campaigns"){
++    // Exactly the report cohort used by the Ads Manager page, no name matching.
++    adsNow=null;adsBefore=null;
++    try{
++      const data=await adsCampaignPerformance(client,advertiserId,current);
++      const ids=[...new Set(data.campaigns.map(row=>row.id))].sort();
++      adsCohortCount=ids.length;
++      if(ids.length){
++        const report=await adsCohortPerformance(client,advertiserId,current,comparison,ids,false);
++        adsNow=report.current;adsBefore={...report.comparison,dailyAvailable:false};
++      }else{
++        const totals=ratios({spend:0,impressions:0,clicks:0,conversions:0},"ads");
++        adsNow={totals,days:[]};adsBefore=adsNow;
++      }
++    }catch(error){if(!(error instanceof AppError))throw error;}
++  }
++  const main = accountPeriod(client, advertiserId, stores, current,adsNow);
+@@ -836 +1128 @@
+-      ? main : accountPeriod(client, advertiserId, stores, comparison),
++      ? main : accountPeriod(client, advertiserId, stores, comparison,adsBefore),
+@@ -838 +1130 @@
+-  return { current: now, comparison: previous, fetchedAt: new Date().toISOString() };
++  return { current: now, comparison: previous, adsComparisonBasis,adsCohortCount,fetchedAt: new Date().toISOString() };
+@@ -1163,0 +1456,29 @@
++/** Cover only the requested exact representative product posts; never substitute a different asset. */
++export async function productRepresentativeCovers(client:TikTokMcp,scope:Scope,ids:string[],signal:AbortSignal,productIds:string[]=[] ){
++  const store=await checkStore(client,scope);
++  const wanted=[...new Set(ids)].filter(id=>/^\d{16,24}$/.test(id)).slice(0,5);
++  if(!store.businessCenterId||signal.aborted)return {clips:wanted.map(id=>({id,cover:null}))};
++  const scoped={advertiser_id:scope.advertiserId,store_id:store.id,store_authorized_bc_id:store.businessCenterId};
++  const identities=await client.call("gmv_max_identity_get",scoped).then(data=>productVideoIdentities(data,store)).catch(()=>[]);
++  if(!identities.length)return {clips:wanted.map(id=>({id,cover:null}))};
++  const products=[...new Set(productIds)].filter(id=>/^\d{1,24}$/.test(id)).slice(0,10);
++  const clips=await Promise.all(wanted.map(async id=>{
++    if(signal.aborted)return {id,cover:null};
++    let requestFailed=false;
++    async function findExact(withProducts:boolean){
++      try{
++        const data=await client.call("gmv_max_video_get",{...scoped,need_auth_code_video:true,
++          identity_list:identities.slice(0,20),keyword:id,page:1,page_size:10,
++          ...(withProducts?{spu_id_list:products}:{})});
++        return records(data,"item_list").find(item=>identifier(item.item_id)===id);
++      }catch{requestFailed=true;return undefined;}
++    }
++    let exact=await findExact(false);
++    if(!exact&&products.length&&!signal.aborted)exact=await findExact(true);
++    const cover=exact&&!signal.aborted?await downloadTikTokCover(reportCoverUrl(exact),signal).catch(()=>undefined):undefined;
++    const name=exact?creatorName(asObject(exact.identity_info).display_name):"";
++    return {id,cover:cover??null,...(name?{creatorName:name}:{}),...(requestFailed&&!exact?{status:"request_error" as const}:{})};
++  }));
++  return {clips};
++}
++
+--- a/src/services/tiktokMcp.service.ts
++++ b/src/services/tiktokMcp.service.ts
+@@ -10 +10 @@
+-  "file_video_ad_info", "identity_video_info_get", "ad_get", "identity_video_get",
++  "file_video_ad_info", "identity_video_info_get", "ad_get", "identity_video_get", "campaign_get",
