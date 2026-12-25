@@ -1,0 +1,183 @@
+--- a/src/routes/performance.route.ts
++++ b/src/routes/performance.route.ts
+@@ -16,0 +17,2 @@
++import {budgetEmailAlerts} from "../services/tiktokBudgetEmailAlerts.service";
++import {accountDeliveryDiagnostics} from "../services/accountDeliveryDiagnostics.service";
+@@ -73,0 +76,21 @@
++});
++
++performanceRouter.get("/email-budget-alerts",async(req,res,next)=>{
++ try{
++  const {ids,byKind}=validate(z.object({ids:z.string().max(2500).transform(value=>value.split(",")).pipe(z.array(id).min(1).max(100)),byKind:z.literal("1").optional()}),req.query);
++  const allowed=(process.env.TIKTOK_MCP_ADVERTISER_IDS??"").split(",").map(v=>v.trim());
++  res.json(await budgetEmailAlerts([...new Set(ids)],allowed,byKind==="1"));
++ }catch(e){next(e);}
++});
++
++const diagnosticCache=new Map<string,{until:number;data:Awaited<ReturnType<typeof accountDeliveryDiagnostics>>}>();
++performanceRouter.get("/delivery-diagnostics",async(req,res,next)=>{
++ try{
++  const {advertiserId}=validate(z.object({advertiserId:id}),req.query);
++  const client=performanceClient(advertiserId,75_000);
++  const key=`${req.user!.sub}:${advertiserId}`, cached=diagnosticCache.get(key);
++  if(cached&&cached.until>Date.now())return void res.json(cached.data);
++  const data=await sharedPerformanceRequest("delivery-diagnostics:"+key,()=>accountDeliveryDiagnostics(client,advertiserId,process.env.WB_MAC_BILLING_PILOT==="1"));
++  if(diagnosticCache.size>=100)diagnosticCache.delete(diagnosticCache.keys().next().value!);
++  diagnosticCache.set(key,{until:Date.now()+300_000,data});res.json(data);
++ }catch(e){next(e);}
+--- /dev/null
++++ b/src/services/accountDeliveryDiagnostics.service.ts
+@@ -0,0 +1,76 @@
++import {asObject,type TikTokMcp} from "./tiktokMcp.service";
++import {billingPilotSnapshot} from "./billingPilot.service";
++import {AppError} from "../utils/errors";
++
++type Source = "Billing" | "Ads Manager" | "GMV Max" | "Ad";
++type Finding = {source:Source;code:string;label:string;count:number};
++type Scan = {source:Source;status:"checked"|"partial"|"unavailable"|"not_enabled";count:number};
++type Row = Record<string,unknown>;
++const id = (v:unknown):v is string => typeof v==="string" && /^\d{1,24}$/.test(v);
++const blocked = (e:unknown) => e instanceof AppError && ["TIKTOK_MCP_THROTTLED","TIKTOK_MCP_AUTH","TIKTOK_MCP_TEMPORARY"].includes(e.code);
++const labels:Record<string,string> = {
++ CAMPAIGN_STATUS_BUDGET_EXCEED:"งบแคมเปญเต็ม",
++ CAMPAIGN_STATUS_ADVERTISER_AUDIT_DENY:"บัญชีไม่ผ่านการตรวจสอบ",
++ ADVERTISER_ACCOUNT_PUNISH:"บัญชีถูกจำกัดโดย TikTok",
++ CAMPAIGN_STATUS_REVIEW_DISAPPROVED:"แคมเปญไม่ผ่านการตรวจ Policy",
++ CAMPAIGN_STATUS_AD_UNAVAILABLE:"โฆษณาไม่พร้อมใช้งาน",
++ CAMPAIGN_STATUS_TIKTOK_SHOP_UNAVAILABLE:"ร้านค้าไม่พร้อมใช้งาน",
++ CAMPAIGN_STATUS_PRODUCT_UNAVAILABLE:"สินค้าไม่พร้อมใช้งาน",
++ CAMPAIGN_STATUS_LIVE_GMV_MAX_AUTHORIZATION_CANCEL:"สิทธิ์ LIVE GMV Max ถูกยกเลิก",
++ CAMPAIGN_STATUS_PRODUCT_GMV_MAX_AUTHORIZATION_CANCEL:"สิทธิ์ Product GMV Max ถูกยกเลิก",
++ CAMPAIGN_STATUS_ADVERTISER_AUDIT:"รอตรวจสอบบัญชี",
++ CAMPAIGN_STATUS_AWAITING_RELEASE:"รอเริ่มแคมเปญ",
++ AD_STATUS_AUDIT_DENY:"โฆษณาไม่ผ่านการตรวจ Policy",
++ AD_STATUS_ADGROUP_AUDIT_DENY:"Ad group ไม่ผ่านการตรวจ Policy",
++ AD_STATUS_CAMPAIGN_AUDIT_DENY:"แคมเปญไม่ผ่านการตรวจ Policy",
++ AD_STATUS_BUDGET_EXCEED:"งบโฆษณาเต็ม",
++ AD_STATUS_ADGROUP_BUDGET_EXCEED:"งบ Ad group เต็ม",
++ AD_STATUS_CAMPAIGN_BUDGET_EXCEED:"งบแคมเปญเต็ม",
++ AD_STATUS_BALANCE_EXCEED:"TikTok ระบุเงินไม่พอ",
++};
++export function inspectDeliveryRows(data:unknown,advertiserId:string,source:Exclude<Source,"Billing">):{findings:Finding[];scan:Scan}{
++ const d=asObject(data), p=asObject(d.page_info);
++ const rows=Array.isArray(d.list)?d.list.map(asObject):null;
++ const idField=source==="Ad"?"ad_id":"campaign_id";
++ if(!rows||rows.length>100||(d.advertiser_id!==undefined&&d.advertiser_id!==advertiserId)||rows.some(r=>r.advertiser_id!==advertiserId||!id(r[idField]))||new Set(rows.map(r=>r[idField])).size!==rows.length)
++  return {findings:[],scan:{source,status:"unavailable",count:0}};
++ const pages=Number(p.total_page),total=Number(p.total_number);
++ const complete=p.total_page!==undefined&&p.total_number!==undefined&&Number.isInteger(pages)&&pages>=0&&pages<=1&&Number.isInteger(total)&&total===rows.length;
++ const counts=new Map<string,number>();
++ for(const row of rows){
++  if(row.operation_status==="DELETE"||row.secondary_status==="CAMPAIGN_STATUS_DELETE"||row.secondary_status==="AD_STATUS_DELETE")continue;
++  if(row.operation_status==="DISABLE"){
++   if(source!=="Ad")counts.set("PAUSED",(counts.get("PAUSED")??0)+1);
++   continue;
++  }
++  const code=row.secondary_status;
++  if(typeof code==="string"&&Object.prototype.hasOwnProperty.call(labels,code))counts.set(code,(counts.get(code)??0)+1);
++ }
++ const findings=[...counts].map(([code,count])=>({source,code,label:code==="PAUSED"?"แคมเปญที่ปิดอยู่":labels[code]!,count}));
++ return {findings,scan:{source,status:complete?"checked":"partial",count:rows.length}};
++}
++export function billingFindings(snapshot:Awaited<ReturnType<typeof billingPilotSnapshot>>):Finding[]{
++ if(snapshot.status!=="available")return [];
++ const findings:Finding[]=[];
++ if(snapshot.maxSpend!==null&&snapshot.maxSpend>0&&snapshot.remainingSpend===0) findings.push({source:"Billing",code:"SPEND_LIMIT_REACHED",label:"วงเงินใช้จ่ายคงเหลือ 0",count:1});
++ if(snapshot.availableBalance!==null&&snapshot.availableBalance<=0) findings.push({source:"Billing",code:"BALANCE_ZERO",label:"เงินคงเหลือที่ใช้ได้ 0 หรือต่ำกว่า",count:1});
++ return findings;
++}
++export async function accountDeliveryDiagnostics(client:TikTokMcp,advertiserId:string,billingEnabled:boolean){
++ const findings:Finding[]=[], scans:Scan[]=[];
++ let stop=false;
++ async function inspect(source:Exclude<Source,"Billing">,read:()=>Promise<Row>){
++  if(stop){scans.push({source,status:"unavailable",count:0});return;}
++  try{const result=inspectDeliveryRows(await read(),advertiserId,source);findings.push(...result.findings);scans.push(result.scan);}
++  catch(e){stop=blocked(e);scans.push({source,status:"unavailable",count:0});}
++ }
++ if(billingEnabled){
++  try{const snapshot=await billingPilotSnapshot(client,advertiserId);findings.push(...billingFindings(snapshot));scans.push({source:"Billing",status:snapshot.status==="available"?(snapshot.availableBalance!==null||snapshot.remainingSpend!==null?"checked":"partial"):snapshot.status==="not_tested"?"not_enabled":"unavailable",count:snapshot.status==="available"?1:0});}
++  catch(e){stop=blocked(e);scans.push({source:"Billing",status:"unavailable",count:0});}
++ }else scans.push({source:"Billing",status:"not_enabled",count:0});
++ const fields=["advertiser_id","campaign_id","operation_status","secondary_status"];
++ await inspect("Ads Manager",()=>client.call("campaign_get",{advertiser_id:advertiserId,filtering:{primary_status:"STATUS_ALL"},fields,page:1,page_size:100}));
++ await inspect("GMV Max",()=>client.call("gmv_max_campaign_get",{advertiser_id:advertiserId,filtering:{gmv_max_promotion_types:["PRODUCT_GMV_MAX","LIVE_GMV_MAX"]},fields,page:1,page_size:100}));
++ await inspect("Ad",()=>client.call("ad_get",{advertiser_id:advertiserId,filtering:{primary_status:"STATUS_ALL"},fields:["advertiser_id","ad_id","operation_status","secondary_status"],page:1,page_size:100}));
++ return {advertiserId,checkedAt:new Date().toISOString(),findings,scans};
++}
+--- /dev/null
++++ b/src/services/accountDeliveryDiagnostics.service.test.ts
+@@ -0,0 +1,21 @@
++import {describe,it,expect} from "vitest";
++import {inspectDeliveryRows,billingFindings} from "./accountDeliveryDiagnostics.service";
++const account="9000000000000000001";
++const campaign="9000000000000000002";
++describe("delivery diagnostics",()=>{
++ it("only reports explicit enabled campaign policy or budget states",()=>{
++  const data={list:[{advertiser_id:account,campaign_id:campaign,operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_BUDGET_EXCEED"},{advertiser_id:account,campaign_id:"3",operation_status:"DISABLE",secondary_status:"CAMPAIGN_STATUS_REVIEW_DISAPPROVED"}],page_info:{total_page:1,total_number:2}};
++  expect(inspectDeliveryRows(data,account,"GMV Max").findings.map(r=>r.code)).toEqual(["CAMPAIGN_STATUS_BUDGET_EXCEED","PAUSED"]);
++ });
++ it("rejects wrong account and marks page-limited results partial",()=>{
++  const item={advertiser_id:account,campaign_id:campaign,operation_status:"ENABLE",secondary_status:"CAMPAIGN_STATUS_REVIEW_DISAPPROVED"};
++  expect(inspectDeliveryRows({list:[{...item,advertiser_id:"7"}]},account,"Ads Manager").findings).toEqual([]);
++  expect(inspectDeliveryRows({list:[item],page_info:{total_page:2,total_number:105}},account,"Ads Manager").scan.status).toBe("partial");
++ });
++ it("never treats unknown balance or cap as zero",()=>{
++  const base={status:"available" as const,checkedAt:"now",currency:"THB",maxSpend:100,remainingSpend:null,availableBalance:null};
++  expect(billingFindings(base)).toEqual([]);
++  expect(billingFindings({...base,remainingSpend:0,availableBalance:0}).map(r=>r.code)).toEqual(["SPEND_LIMIT_REACHED","BALANCE_ZERO"]);
++  expect(billingFindings({...base,maxSpend:null,remainingSpend:0})).toEqual([]);
++ });
++});
+--- /dev/null
++++ b/src/services/tiktokBudgetEmailAlerts.service.ts
+@@ -0,0 +1,26 @@
++import {readFile} from "node:fs/promises";
++import {z} from "zod";
++const id=z.string().regex(/^\d{16,24}$/);
++const event=z.object({advertiserId:id,kind:z.enum(["budget_90","budget_exhausted","balance_low","balance_exhausted","payment_failed"]),receivedAt:z.string().datetime(),messageId:z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)});
++const snapshot=z.object({syncedAt:z.string().datetime(),alerts:z.array(event).max(1000)});
++export type BudgetEmailAlert=z.infer<typeof event>;
++export function selectBudgetEmailAlerts(input:unknown,selected:string[],allowed:string[],now=Date.now(),byKind=false){
++ const parsed=snapshot.safeParse(input);
++ if(!parsed.success)return {status:"unavailable" as const,syncedAt:null,alerts:[]};
++ const selectedIds=new Set(selected),allowedIds=new Set(allowed);
++ const latest=new Map<string,BudgetEmailAlert>();
++ for(const evt of parsed.data.alerts){
++  const ts=Date.parse(evt.receivedAt);
++  if(!selectedIds.has(evt.advertiserId)||!allowedIds.has(evt.advertiserId)||ts>now+60_000||now-ts>24*60*60_000)continue;
++  const key=byKind?evt.advertiserId+":"+evt.kind:evt.advertiserId;
++  const old=latest.get(key);
++  if(!old||ts>Date.parse(old.receivedAt))latest.set(key,evt);
++ }
++ return {status:"available" as const,syncedAt:parsed.data.syncedAt,alerts:[...latest.values()].map(({messageId:_,...evt})=>evt)};
++}
++export async function budgetEmailAlerts(selected:string[],allowed:string[],byKind=false){
++ const path=process.env.WB_MAC_EMAIL_ALERTS_FILE;
++ if(!path)return {status:"not_configured" as const,syncedAt:null,alerts:[]};
++ try{return selectBudgetEmailAlerts(JSON.parse(await readFile(path,"utf8")),selected,allowed,Date.now(),byKind);}
++ catch{return {status:"unavailable" as const,syncedAt:null,alerts:[]};}
++}
+--- /dev/null
++++ b/src/services/tiktokBudgetEmailAlerts.service.test.ts
+@@ -0,0 +1,21 @@
++import {describe,it,expect} from "vitest";
++import {selectBudgetEmailAlerts} from "./tiktokBudgetEmailAlerts.service";
++const a="9000000000000000001", b="9000000000000000002", c="9000000000000000003";
++const now=Date.parse("2026-12-25T05:00:00Z");
++const evt=(advertiserId:string,kind:string,receivedAt:string,messageId:string)=>({advertiserId,kind,receivedAt,messageId});
++describe("verified email alert snapshot",()=>{
++ it("returns only selected authorized IDs and newest alert, not raw identifiers",()=>{
++ const data={syncedAt:"2026-12-25T04:00:00Z",alerts:[evt(a,"budget_90","2026-12-25T01:00:00Z","a1"),evt(a,"budget_exhausted","2026-12-25T03:00:00Z","a2"),evt(b,"budget_exhausted","2026-12-25T03:00:00Z","b1"),evt(c,"budget_90","2026-12-25T03:00:00Z","c1")]};
++ expect(selectBudgetEmailAlerts(data,[a,b],[a,c],now).alerts).toEqual([{advertiserId:a,kind:"budget_exhausted",receivedAt:"2026-12-25T03:00:00Z"}]);
++ });
++ it("Billing can show newest event per type while Watchlist still shows only newest overall",()=>{
++ const data={syncedAt:"2026-12-25T04:00:00Z",alerts:[evt(a,"budget_90","2026-12-25T01:00:00Z","a1"),evt(a,"budget_exhausted","2026-12-25T03:00:00Z","a2"),evt(a,"payment_failed","2026-12-25T04:00:00Z","a3"),evt(b,"payment_failed","2026-12-25T03:00:00Z","b1")]};
++ expect(selectBudgetEmailAlerts(data,[a,b],[a],now,true).alerts.map(x=>x.kind)).toEqual(["budget_90","budget_exhausted","payment_failed"]);
++ expect(selectBudgetEmailAlerts(data,[a,b],[a],now).alerts.map(x=>x.kind)).toEqual(["payment_failed"]);
++ });
++ it("excludes stale and future notice dates",()=>{
++ const data={syncedAt:"2026-12-25T04:00:00Z",alerts:[evt(a,"budget_90","2026-12-23T01:00:00Z","a1"),evt(a,"budget_exhausted","2026-12-26T03:00:00Z","a2")]};
++ expect(selectBudgetEmailAlerts(data,[a],[a],now).alerts).toEqual([]);
++ });
++ it("does not invent alerts for malformed snapshots",()=>expect(selectBudgetEmailAlerts({},[a],[a],now).status).toBe("unavailable"));
++});

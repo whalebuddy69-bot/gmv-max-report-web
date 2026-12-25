@@ -1,21 +1,40 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
+import {customerFocusKey,normalizeCustomerFocus,readCustomerFocus,writeCustomerFocus} from "@/lib/customerFocus";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
 import {ApiError,http,request} from "@/api/client";
 import {customerActivityQueryKey,isCustomerActivityRange} from "@/lib/customerActivity";
 import {useBangkokToday} from "@/lib/bangkokClock";
-const row=z.object({id:z.string(),name:z.string(),spend:z.number().nullable(),basicSpend:z.number().nullable().optional(),gmvSpend:z.number().nullable().optional(),currency:z.string().nullable(),complete:z.boolean(),reason:z.string().nullable().optional()});
+const row=z.object({id:z.string(),name:z.string(),status:z.string().nullable().optional(),spend:z.number().nullable(),basicSpend:z.number().nullable().optional(),gmvSpend:z.number().nullable().optional(),currency:z.string().nullable(),complete:z.boolean(),reason:z.string().nullable().optional()});
 const schema=z.object({accountRows:z.array(row),businessAccountCount:z.number(),fetchedAt:z.string(),range:z.object({from:z.string(),to:z.string()})});
 export type ActivityAccount=z.infer<typeof row>;
-const focusKey=(userId:number|undefined)=>`wb-customer-focus-v1:${userId??"none"}`;
 const focusEvent="wb-customer-focus-changed";
-function loadFocus(key:string):string[]{try{const v:unknown=JSON.parse(localStorage.getItem(key)??"[]");return Array.isArray(v)?v.filter((id):id is string=>typeof id==="string"&&/^\d{1,24}$/.test(id)):[];}catch{return [];}}
+function browserStorage(){try{return window.localStorage;}catch{return undefined;}}
 export function useCustomerFocus(userId:number|undefined){
- const key=focusKey(userId);const [state,setState]=useState(()=>({key,ids:loadFocus(key)}));
- useEffect(()=>{const sync=()=>setState({key,ids:loadFocus(key)});sync();window.addEventListener(focusEvent,sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener(focusEvent,sync);window.removeEventListener("storage",sync);};},[key]);
- const focused=state.key===key?state.ids:[];
- const setFocused=(update:(old:string[])=>string[])=>{if(userId==null)return;const ids=update(focused);try{localStorage.setItem(key,JSON.stringify(ids));window.dispatchEvent(new Event(focusEvent));}catch{}setState({key,ids});};
- return {focused,setFocused};
+ const [state,setState]=useState(()=>({userId,...readCustomerFocus(browserStorage(),userId)}));
+ const latest=useRef(state);
+ useEffect(()=>{
+  const sync=()=>{
+   const loaded=readCustomerFocus(browserStorage(),userId);
+   const next={userId,ids:!loaded.saved&&latest.current.userId===userId?latest.current.ids:loaded.ids,saved:loaded.saved};
+   latest.current=next;setState(next);
+  };
+  const onStorage=(e:StorageEvent)=>{if(e.key===null||(userId!=null&&e.key===customerFocusKey(userId)))sync();};
+  sync();window.addEventListener(focusEvent,sync);window.addEventListener("storage",onStorage);
+  return()=>{window.removeEventListener(focusEvent,sync);window.removeEventListener("storage",onStorage);};
+ },[userId]);
+ const focused=state.userId===userId?state.ids:[];
+ const saved=state.userId===userId&&state.saved;
+ const setFocused=(update:(old:string[])=>string[])=>{
+  if(userId==null)return;
+  const current=latest.current.userId===userId?latest.current:undefined;
+  const stored=readCustomerFocus(browserStorage(),userId);
+  const ids=normalizeCustomerFocus(update(current&&!current.saved?current.ids:stored.saved?stored.ids:current?.ids??[]));
+  const persisted=writeCustomerFocus(browserStorage(),userId,ids);
+  const next={userId,ids,saved:persisted};latest.current=next;setState(next);
+  if(persisted)window.dispatchEvent(new Event(focusEvent));
+ };
+ return {focused,setFocused,saved};
 }
 export function useCustomerActivity(userId:number|undefined,enabled:boolean){
  const today=useBangkokToday();
